@@ -213,9 +213,8 @@ extension WebViewUITests {
     let webDriver = SpyWebViewDriver()
     let customDriver = MockCustomSurfaceDriver()
     let capturedCustomParent = Mutex<NativeSurfaceHandle?>(nil)
-    let controller = DesktopAppController()
 
-    _ = try await runOffCooperativePool(name: "test.p49.nativeWindowHandle") {
+    let stats = try await runOffCooperativePool(name: "test.p49.nativeWindowHandle") {
       try DesktopAppLauncher.run(
         makeApp: {
           ParentWindowDesktopApp(
@@ -229,18 +228,15 @@ extension WebViewUITests {
           visible: false,
           enableAccessibility: false,
           maxFrames: 1,
-          maxDurationSeconds: 2.0, useMockLaunchContext: true
+          useMockLaunchContext: true
         ),
-        controller: controller,
         windowFactory: { config in
           MockParentWindowHost(config: config, nativeWindowHandle: expectedHandle)
-        },
-        onWindowsReady: { _ in
-          controller.requestStop()
         }
       )
     }
 
+    #expect(stats.framesPresented == 1)
     #expect(webDriver.createdParentWindows == [expectedHandle])
     #expect(capturedCustomParent.withLock { $0 } == expectedHandle)
     #expect(webDriver.inner.activeSurfaceCount == 0)

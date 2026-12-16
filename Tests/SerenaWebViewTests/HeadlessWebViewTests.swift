@@ -175,10 +175,9 @@ struct HeadlessWebViewTests {
     let customParent = Mutex<NativeSurfaceHandle?>(nil)
     let dismantleCalled = Mutex<Bool>(false)
 
-    let controller = DesktopAppController()
     let runner = DedicatedWebViewWindowThread(name: "test.p49.webview.live")
     defer { runner.executor.stop() }
-    _ = try await runner.runSync {
+    let stats = try await runner.runSync {
       try DesktopAppLauncher.runSingleWindow(
         width: 320,
         height: 220,
@@ -187,13 +186,11 @@ struct HeadlessWebViewTests {
           visible: false,
           enableAccessibility: false,
           maxFrames: 1,
-          maxDurationSeconds: 2.0, useMockLaunchContext: true
+          useMockLaunchContext: true
         ),
-        controller: controller,
         windowFactory: { config in
           Phase49MockLiveWindowHost(config: config, nativeWindowHandle: expectedHandle)
         },
-        onWindowsReady: { _ in controller.requestStop() },
         makeRoot: {
           VStack {
             WebView(html: "<title>LiveDesktop</title>")
@@ -210,6 +207,7 @@ struct HeadlessWebViewTests {
       )
     }
 
+    #expect(stats.framesPresented == 1)
     #expect(webDriver.capturedParents == [expectedHandle])
     #expect(customParent.withLock { $0 } == expectedHandle)
     #expect(dismantleCalled.withLock { $0 })
