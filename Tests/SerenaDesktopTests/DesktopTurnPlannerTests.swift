@@ -107,6 +107,18 @@ struct DesktopTurnPlannerTests {
         maxDurationSeconds: .nan, elapsedSeconds: 0.0) == nil)
   }
 
+  @Test("A session can expire at its deadline while the first window is starting")
+  func durationExpiryDuringStartup() {
+    var input = DesktopTurnPlanner.Input(
+      hasSession: true, hasStartupTask: true, maxDurationSeconds: 0.15, elapsedSeconds: 0.1499)
+    #expect(DesktopTurnPlanner.plan(input).strategy == .waitDaemonGate(timeoutMilliseconds: 1))
+
+    input.elapsedSeconds = 0.15
+    let expired = DesktopTurnPlanner.plan(input)
+    #expect(expired.strategy == .stopDueToDurationExpiry)
+    #expect(!expired.shouldRecordIdleWait)
+  }
+
   @Test("Duration expiry stops active sessions unless stop is already requested")
   func durationExpiryStrategy() {
     let token = HostToken()

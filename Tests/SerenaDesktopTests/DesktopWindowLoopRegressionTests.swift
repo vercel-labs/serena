@@ -35,6 +35,9 @@ struct DesktopWindowLoopRegressionTests {
     #expect(statsMaxFrames.framesPresented == 1)
     #expect(statsMaxFrames.idleWaits == 0)
 
+    // The session clock includes bootstrap, so the deadline can precede the first frame.
+    let limitMilliseconds = 150
+    let lifetimes = Mutex<[Duration]>([])
     let statsDuration = try await runOffCooperativePool(name: "test.desktop.maxdur") {
       try DesktopAppLauncher.run(
         makeApp: { NamedOnlyApp() },
@@ -42,13 +45,22 @@ struct DesktopWindowLoopRegressionTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 0.15, useMockLaunchContext: true
+          maxDurationSeconds: Double(limitMilliseconds) / 1_000, useMockLaunchContext: true
         ),
-        windowFactory: { MockDesktopWindowHost(config: $0) }
+        windowFactory: { config in
+          let opened = ContinuousClock.now
+          return MockDesktopWindowHost(
+            config: config,
+            onBeforeClose: { lifetimes.withLock { $0.append(opened.duration(to: .now)) } }
+          )
+        }
       )
     }
     #expect(statsDuration.windowsOpened == 1)
-    #expect(statsDuration.framesPresented >= 1)
+    let durations = lifetimes.withLock { $0 }
+    #expect(durations.count == 1)
+    let lifetime = try #require(durations.first)
+    #expect(lifetime >= .milliseconds(limitMilliseconds))
   }
 
   @Test("maxDurationSeconds greatestFiniteMagnitude clamps safely without integer overflow")
