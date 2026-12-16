@@ -25,6 +25,43 @@ internal struct ClipFadeContext {
   }
 }
 
+/// Clipped descendants occupy the inside of the stroke. Keep the inset in points for hit
+/// testing and subtract it from each signed radius in pixels to keep both arcs concentric.
+internal struct NodeContentClip {
+  let clipsChildren: Bool
+  let rect: LayoutRect
+  private let inset: Float
+
+  init(payload: PresentedNodePayload, rect: LayoutRect, borderWidth: Float) {
+    clipsChildren =
+      payload.visual.clipToBounds || payload.scrollSpec != nil
+      || !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
+    guard clipsChildren, borderWidth.isFinite, borderWidth > 0 else {
+      inset = 0
+      self.rect = rect
+      return
+    }
+    inset = borderWidth
+    self.rect = LayoutRect(
+      x: rect.x + inset, y: rect.y + inset,
+      width: max(rect.width - 2 * inset, 0), height: max(rect.height - 2 * inset, 0)
+    )
+  }
+
+  func intersecting(_ parent: LayoutRect) -> LayoutRect {
+    clipsChildren ? AppSession.intersectRect(parent, rect) : parent
+  }
+
+  func radiiPx(_ outer: SIMD4<Float>, scale: Float) -> SIMD4<Float> {
+    guard inset > 0, outer != .zero else { return outer }
+    let cut = inset * scale
+    func inner(_ r: Float) -> Float {
+      r < 0 ? min(r + cut, 0) : max(r - cut, 0)
+    }
+    return SIMD4(inner(outer.x), inner(outer.y), inner(outer.z), inner(outer.w))
+  }
+}
+
 internal struct NodeClipState {
   let clipPx: SIMD4<Float>
   let clipFade: SIMD4<UInt32>
@@ -122,9 +159,8 @@ internal enum SceneClipResolver {
   }
 
   internal static func resolveNodeClipState(
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    rectPx: SIMD4<Float>,
+    visual: NodeVisual,
+    content: NodeContentClip,
     radiiPx: SIMD4<Float>,
     openedLayer: Bool,
     hasTransform: Bool,
@@ -135,15 +171,12 @@ internal enum SceneClipResolver {
     let baseFade = hasTransform ? ClipFadeContext.none : context.clipFade
     let clipPx = scaledClip(baseClipPt, scale: scale)
     let clipFade = baseFade.packed(for: clipPx)
-    let clipsChildren =
-      payload.visual.clipToBounds || payload.scrollSpec != nil
-      || !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
-    let childClipPt =
-      clipsChildren ? AppSession.intersectRect(baseClipPt, rect) : baseClipPt
+    let childClipPt = content.intersecting(baseClipPt)
     let contentClipPx = scaledClip(childClipPt, scale: scale)
     let childClipFade = resolveChildClipFade(
-      visual: payload.visual, clipsChildren: clipsChildren, openedLayer: openedLayer,
-      parentClipPx: clipPx, parentClipFade: baseFade, nodeRectPx: rectPx,
+      visual: visual, clipsChildren: content.clipsChildren, openedLayer: openedLayer,
+      parentClipPx: clipPx, parentClipFade: baseFade,
+      nodeRectPx: scaledRect(content.rect, scale: scale),
       nodeRadiiPx: radiiPx, childClipPx: contentClipPx, scale: scale
     )
     return NodeClipState(
@@ -154,17 +187,15 @@ internal enum SceneClipResolver {
   }
 
   internal static func needsNestedClipLayer(
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    rectPx: SIMD4<Float>,
+    visual: NodeVisual,
+    content: NodeContentClip,
     radiiPx: SIMD4<Float>,
     parentClipPx: SIMD4<Float>,
     context: EmitContext,
     scale: Float
   ) -> Bool {
-    let clipsChildren = payload.visual.clipToBounds || payload.scrollSpec != nil
-    guard clipsChildren && !context.clipFade.isEmpty else { return false }
-    let childClipPx = scaledClip(AppSession.intersectRect(context.clipPt, rect), scale: scale)
+    guard content.clipsChildren && !context.clipFade.isEmpty else { return false }
+    let childClipPx = scaledClip(content.intersecting(context.clipPt), scale: scale)
     let outer = context.clipFade
     let eps: Float = 1e-3
     if outer.radiiPx != .zero {
@@ -173,8 +204,9 @@ internal enum SceneClipResolver {
         && abs(childClipPx.z - parentClipPx.z) <= eps && abs(childClipPx.w - parentClipPx.w) <= eps
       if radiiPx != .zero || !sameBounds { return true }
     }
+    let rectPx = scaledRect(content.rect, scale: scale)
     let nodeEdgesPx = SIMD4<Float>(rectPx.x, rectPx.y, rectPx.x + rectPx.z, rectPx.y + rectPx.w)
-    let ownWidthsPx = sanitizedFadeWidthsPx(payload.visual.clipFade, scale: scale)
+    let ownWidthsPx = sanitizedFadeWidthsPx(visual.clipFade, scale: scale)
     for edge in 0..<4 {
       let outerReach = remainingFadeReach(
         edge: edge, width: outer.widthsPx[edge], origin: outer.originsPx[edge], clip: childClipPx

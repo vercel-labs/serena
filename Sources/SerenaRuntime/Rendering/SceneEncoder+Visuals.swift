@@ -158,6 +158,7 @@ extension SceneEncoder {
 
   internal func transitionEmitFrameToMaskStage(
     _ frame: inout EmitFrame,
+    sceneTree: RetainedSceneTree,
     scroll: ScrollCoordinator,
     state: inout EncodeState
   ) {
@@ -165,7 +166,7 @@ extension SceneEncoder {
       state.scrollOrigins.removeLast()
       if frame.canPaint {
         scroll.emitOverlayScrollBarsIfNeeded(
-          nodeID: frame.payload.nodeID, payload: frame.payload, rect: frame.rect,
+          sceneTree: sceneTree, payload: frame.payload, rect: frame.rect,
           clipState: frame.clipState, opacity: frame.drawOpacity, scale: state.scale,
           into: &instanceBuffer
         )

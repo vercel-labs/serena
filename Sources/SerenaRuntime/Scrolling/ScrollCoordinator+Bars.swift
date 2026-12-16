@@ -160,9 +160,36 @@ extension ScrollCoordinator {
   }
 }
 
+extension RetainedSceneTree {
+  /// Measure both the painted track and its hover region from the presented inner edge.
+  /// Virtual lists include the layout border in their content insets.
+  fileprivate func indicatorInsets(
+    for payload: PresentedNodePayload, spec: ScrollSpec
+  ) -> (track: EdgeInsets, covered: EdgeInsets) {
+    let width =
+      lastPresentedByID[payload.nodeID].map { Float($0.borderWidth) }
+      ?? payload.visual.borderWidth
+    let border = AppSession.finiteNonNegative(width)
+    func coveredEdge(_ inset: Float) -> Float {
+      spec.isVirtualScroll ? max(inset, border) : inset + border
+    }
+    let content = spec.contentInsets
+    let covered = EdgeInsets(
+      top: coveredEdge(content.top), leading: coveredEdge(content.leading),
+      bottom: coveredEdge(content.bottom), trailing: coveredEdge(content.trailing)
+    )
+    let extra = spec.indicatorStyle.indicatorInsets
+    let track = EdgeInsets(
+      top: extra.top + covered.top, leading: extra.leading + covered.leading,
+      bottom: extra.bottom + covered.bottom, trailing: extra.trailing + covered.trailing
+    )
+    return (track, covered)
+  }
+}
+
 extension ScrollCoordinator {
   internal func emitOverlayScrollBarsIfNeeded(
-    nodeID: NodeID,
+    sceneTree: RetainedSceneTree,
     payload: PresentedNodePayload,
     rect: LayoutRect,
     clipState: NodeClipState,
@@ -170,19 +197,21 @@ extension ScrollCoordinator {
     scale: Float,
     into instances: inout UniqueArray<GPUInstance>
   ) {
-    guard let spec = payload.scrollSpec, spec.scrollShowsIndicators, let entry = containers[nodeID]
+    guard let spec = payload.scrollSpec, spec.scrollShowsIndicators,
+      let entry = containers[payload.nodeID]
     else { return }
     let style = spec.indicatorStyle
     let combined = min(max(entry.bar.state.opacity * opacity, 0), 1)
     guard combined > 0.001 else { return }
     let alpha = entry.indicatorHovered ? style.hoverOpacity : style.opacity
+    let insets = sceneTree.indicatorInsets(for: payload, spec: spec)
     for index in 0..<2 {
       guard
         let geometry = Self.barGeometry(
           containerRect: rect, contentSize: entry.physics.contentSize, offset: entry.physics.offset,
           axis: index == 0 ? .vertical : .horizontal, axisLock: entry.physics.axisLock,
-          thumbWidth: style.thumbWidth, insets: spec.indicatorInsets,
-          contentInsets: spec.contentInsets
+          thumbWidth: style.thumbWidth, insets: insets.track,
+          contentInsets: insets.covered
         )
       else { continue }
       if !style.trackless {
@@ -326,18 +355,20 @@ extension ScrollCoordinator {
 extension RenderPipeline {
   /// Use the same inset track as the painter, in the hit's inverse-transformed coordinates.
   package func isOverIndicator(_ hit: PickHit, at point: SIMD2<Float>) -> Bool {
-    guard let spec = sceneTree.payloadsByID[hit.nodeID]?.scrollSpec, spec.scrollShowsIndicators,
+    guard let payload = sceneTree.payloadsByID[hit.nodeID],
+      let spec = payload.scrollSpec, spec.scrollShowsIndicators,
       let entry = scroll.containers[hit.nodeID]
     else { return false }
     let local = hit.transform.inverse?.apply(to: point) ?? point
+    let insets = sceneTree.indicatorInsets(for: payload, spec: spec)
     for index in 0..<2 {
       guard
         let track = ScrollCoordinator.barGeometry(
           containerRect: hit.rect, contentSize: entry.physics.contentSize,
           offset: entry.physics.offset,
           axis: index == 0 ? .vertical : .horizontal, axisLock: entry.physics.axisLock,
-          thumbWidth: spec.indicatorStyle.thumbWidth, insets: spec.indicatorInsets,
-          contentInsets: spec.contentInsets
+          thumbWidth: spec.indicatorStyle.thumbWidth, insets: insets.track,
+          contentInsets: insets.covered
         )?.track
       else { continue }
       if local.x >= track.x && local.x < track.x + track.width,

@@ -309,6 +309,7 @@ extension SceneEncoder {
   internal func emitHitOnlySelf(
     payload: PresentedNodePayload,
     rect: LayoutRect,
+    borderWidth: Float,
     context: EmitContext,
     transformInfo: NodeTransformInfo,
     isEnteringInteractive: Bool,
@@ -325,11 +326,8 @@ extension SceneEncoder {
       )
     }
     guard !payload.childIDs.isEmpty else { return nil }
-    let clips =
-      payload.visual.clipToBounds || payload.scrollSpec != nil
-      || !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
-    let childClip = clips ? AppSession.intersectRect(baseClip, rect) : baseClip
-    return .hitOnly(childClipPt: childClip)
+    let content = NodeContentClip(payload: payload, rect: rect, borderWidth: borderWidth)
+    return .hitOnly(childClipPt: content.intersecting(baseClip))
   }
 
   internal enum NodeShadow {

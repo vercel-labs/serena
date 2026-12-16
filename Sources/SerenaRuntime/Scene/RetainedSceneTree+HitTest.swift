@@ -111,12 +111,9 @@ extension RetainedSceneTree {
       !context.hiddenByDisplayNone && !effectiveHidden && !isDegenerate && effectiveAllowsHit
       && !visual.hitTestChildrenOnly
       && (effectiveOpacity > 0.001 || visual.contentShapeRect)
-    let clipsChildren =
-      visual.clipToBounds || payload.scrollSpec != nil
-      || !visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
-    let childClip = clipsChildren ? AppSession.intersectRect(hitClip, hitRect) : hitClip
+    let content = NodeContentClip(payload: payload, rect: hitRect, borderWidth: visual.borderWidth)
     let childContext = SubtreeCollectContext(
-      inheritedClip: childClip,
+      inheritedClip: content.intersecting(hitClip),
       inheritedOffset: effectiveOffset,
       inheritedOpacity: effectiveOpacity,
       hiddenByDisplayNone: context.hiddenByDisplayNone || isDegenerate,

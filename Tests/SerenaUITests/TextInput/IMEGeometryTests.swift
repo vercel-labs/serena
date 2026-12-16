@@ -219,27 +219,32 @@ struct IMEGeometryTests {
     #expect(first.text == "a" && second.text == "b")
   }
 
-  @Test("Editor caret stays visible at the closest clipped edge during render-only scrolling")
-  func clampedEditor() async throws {
+  @Test(
+    "Editor caret stays inside the closest border edge during render-only scrolling",
+    arguments: [nil, 0, 3.5] as [Float?], [1, 2] as [Float])
+  func clampedEditor(borderWidth: Float?, scale: Float) async throws {
     let controller = TextFieldController(text: String(repeating: "abc\n", count: 25))
-    let field = TextEditor(controller: controller, minHeight: 80)
+    var field = TextEditor(controller: controller, minHeight: 80)
       .frame(width: 260, height: 98).id("body").accessibilityLabel("Body")
-    let host = await SerenaAppHost.start(root: field, width: 320, height: 140)
+    if let borderWidth { field = field.border(.black, width: borderWidth) }
+    let host = await SerenaAppHost.start(root: field, width: 320, height: 140, scale: scale)
     _ = await host.commit(at: 0)
     #expect(await host.invokeSemanticAction(.focus, on: "body"))
     try await host.commitAndRender(at: 0.1)
     let id = try #require(host.nodeID(forKey: "body"))
     let bounds = try #require(host.layoutRect(for: id))
+    // The focused editor draws a two-point stroke unless a custom border is supplied.
+    let inset = borderWidth ?? 2
     await host.pipeline.setScrollOffset(for: id, offset: .zero)
     try await host.renderFrame(at: 0.15)
     let bottom = try await area(host)
-    #expect(abs(bottom.rect.y + bottom.rect.height - (bounds.y + bounds.height)) < 0.01)
+    #expect(abs(bottom.rect.y + bottom.rect.height - (bounds.y + bounds.height - inset)) < 0.01)
     controller.edit.setCaret(0)
     try await host.commitAndRender(at: 0.2)
     await host.pipeline.setScrollOffset(for: id, offset: SIMD2(0, 130))
     try await host.renderFrame(at: 0.3)
     let top = try await area(host)
-    #expect(abs(top.rect.y - bounds.y) < 0.01)
+    #expect(abs(top.rect.y - (bounds.y + inset)) < 0.01)
     #expect(top.rect.height > 0 && top.rect.y + top.rect.height <= 140)
   }
 

@@ -146,7 +146,7 @@ internal final class SceneEncoder {
           continue
         }
         transitionEmitFrameToMaskStage(
-          &emitStackScratch[topIdx], scroll: scroll, state: &state
+          &emitStackScratch[topIdx], sceneTree: sceneTree, scroll: scroll, state: &state
         )
       } else if emitStackScratch[topIdx].nextMaskIndex
         < emitStackScratch[topIdx].payload.maskChildIDs.count
@@ -279,7 +279,8 @@ internal final class SceneEncoder {
         isNodeExiting: isNodeExiting, allowsHitTesting: allowsHitTesting, state: &state
       )
     } else if let hitClip = emitHitOnlySelf(
-      payload: payload, rect: rect, context: context, transformInfo: transformInfo,
+      payload: payload, rect: rect, borderWidth: Float(presented.borderWidth),
+      context: context, transformInfo: transformInfo,
       isEnteringInteractive: isEnteringInteractive, hits: &state.hits
     ) {
       (openedLayer, clipState, drawOpacity) = (false, hitClip, 0.0)
@@ -340,8 +341,12 @@ extension SceneEncoder {
         clipPx: clipPx, clipFade: clipFade, opacity: opacity, scale: scale
       )
     }
+    let content = NodeContentClip(
+      payload: payload, rect: rect, borderWidth: Float(presented.borderWidth)
+    )
+    let contentRadiiPx = content.radiiPx(radiiPx, scale: scale)
     let needsClipLayer = SceneClipResolver.needsNestedClipLayer(
-      payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+      visual: payload.visual, content: content, radiiPx: contentRadiiPx,
       parentClipPx: clipPx, context: context, scale: scale
     )
     let shadow = Self.nodeShadow(
@@ -363,7 +368,7 @@ extension SceneEncoder {
       )
     }
     let clipState = SceneClipResolver.resolveNodeClipState(
-      payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+      visual: payload.visual, content: content, radiiPx: contentRadiiPx,
       openedLayer: openedLayer, hasTransform: transformInfo.hasTransform,
       context: context, scale: scale
     )

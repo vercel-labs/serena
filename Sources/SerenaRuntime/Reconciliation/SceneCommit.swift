@@ -54,7 +54,6 @@ package struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
   package var scrollAdjustmentGeneration: UInt64 = 0
   package var scrollJumpGeneration: UInt64 = 0
   package var contentInsets: EdgeInsets = .zero
-  package var indicatorInsets: EdgeInsets = .zero
   package var indicatorStyle = ScrollIndicatorStyle()
   internal var initialAnchor: SIMD2<Float>? = nil
   internal var sizeAnchor: SIMD2<Float>? = nil
@@ -78,11 +77,6 @@ package struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
     disabled = node.scrollDisabled
     indicatorStyle = node.scrollIndicatorStyle
     contentInsets = node.scrollContentInsets
-    let extra = indicatorStyle.indicatorInsets
-    indicatorInsets = EdgeInsets(
-      top: extra.top + contentInsets.top, leading: extra.leading + contentInsets.leading,
-      bottom: extra.bottom + contentInsets.bottom, trailing: extra.trailing + contentInsets.trailing
-    )
     let width = contentSize.x + Double(contentInsets.horizontal)
     let height = contentSize.y + Double(contentInsets.vertical)
     self.contentSize = SIMD2(
