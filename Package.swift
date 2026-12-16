@@ -447,9 +447,9 @@ let package = Package(
     tests(
       "SerenaDesktopTests",
       [
-        "SerenaDesktop", "SerenaUI", "SerenaHostSPI", "SerenaHost", "SerenaA11y",
-        "SerenaRuntime", "SerenaRender", "SerenaLayout", "SerenaCore", macOS("SerenaMacWindow"),
-        macOS("SerenaMacShell"),
+        "SerenaDesktop", "SerenaUI", "SerenaHostSPI", "SerenaHost", "SerenaA11y", "SerenaGPU",
+        "SerenaRuntime", "SerenaRender", "SerenaLayout", "SerenaCore", "SerenaMotion",
+        macOS("SerenaMacWindow"), macOS("SerenaMacShell"),
       ]),
     tests(
       "SerenaUITests",

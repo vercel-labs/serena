@@ -3,6 +3,16 @@
 @globalActor
 public actor AppActor {
   public static let shared = AppActor()
+
+  // A window evaluates the entire synchronous view hierarchy in one job. Give that
+  // job a predictable stack budget regardless of which thread requests the update.
+  private let executor = DedicatedThreadExecutor(
+    name: "serena.app", stackReservation: 8 * 1024 * 1024, userInitiated: true
+  )
+
+  public nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
 }
 
 /// Global actor pinned to a dedicated OS render/vsync thread.

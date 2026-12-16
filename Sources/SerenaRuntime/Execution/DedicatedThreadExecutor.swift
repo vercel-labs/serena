@@ -1,15 +1,21 @@
 private import SerenaCore
 private import Synchronization
 
-/// Single-OS-thread `SerialExecutor` for `@RenderActor` and headless/vsync loops.
+/// Single-OS-thread `SerialExecutor` for application, rendering and headless loops.
 @safe
 package final class DedicatedThreadExecutor: SerialExecutor, Sendable {
   private let queue: DedicatedQueue
   private let worker: NativeWorker
 
-  package init(name: String = "serena.render") {
+  package init(
+    name: String = "serena.render", stackReservation: Int = 0, userInitiated: Bool = false
+  ) {
     let queue = DedicatedQueue(name: name)
-    guard let worker = NativeWorker(name: name, body: { queue.run(.worker) }) else {
+    guard
+      let worker = NativeWorker(
+        name: name, stackReservation: stackReservation, userInitiated: userInitiated,
+        body: { queue.run(.worker) })
+    else {
       preconditionFailure("Failed to spawn dedicated thread '\(name)'")
     }
     self.queue = queue

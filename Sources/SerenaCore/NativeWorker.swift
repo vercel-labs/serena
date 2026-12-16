@@ -49,7 +49,28 @@ package final class NativeWorker: @unchecked Sendable {
   }
 
   /// `body` can begin before this initializer returns. Publish owner state under its own lock.
-  package init?(name: String, body: @escaping @Sendable () -> Void) {
+  /// A zero reservation uses the platform default. Invalid sizes fail before transferring
+  /// ownership of the body. The user-initiated priority hint applies on Darwin.
+  package init?(
+    name: String, stackReservation: Int = 0, userInitiated: Bool = false,
+    body: @escaping @Sendable () -> Void
+  ) {
+    guard stackReservation >= 0 else { return nil }
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      var attributes = pthread_attr_t()
+      guard unsafe pthread_attr_init(&attributes) == 0 else { return nil }
+      defer { _ = unsafe pthread_attr_destroy(&attributes) }
+      if stackReservation > 0 {
+        guard unsafe pthread_attr_setstacksize(&attributes, stackReservation) == 0 else {
+          return nil
+        }
+      }
+      #if canImport(Darwin)
+        if userInitiated {
+          _ = unsafe pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INITIATED, 0)
+        }
+      #endif
+    #endif
     let entry = Entry {
       let tid = NativeWorker.currentThreadID
       if tid != 0 {
@@ -66,12 +87,12 @@ package final class NativeWorker: @unchecked Sendable {
     let raw = unsafe Unmanaged.passRetained(entry).toOpaque()
     #if os(Windows)
       let created = unsafe CreateThread(
-        nil, 0,
+        nil, SIZE_T(stackReservation),
         { context -> DWORD in
           unsafe Entry.run(context)
           return 0
         },
-        raw, 0, nil
+        raw, stackReservation > 0 ? DWORD(STACK_SIZE_PARAM_IS_A_RESERVATION) : 0, nil
       )
       guard let created = unsafe created else {
         unsafe Unmanaged<Entry>.fromOpaque(raw).release()
@@ -85,7 +106,7 @@ package final class NativeWorker: @unchecked Sendable {
         var created: pthread_t = 0
       #endif
       let status = unsafe pthread_create(
-        &created, nil,
+        &created, &attributes,
         { context in
           unsafe Entry.run(context)
           return nil

@@ -96,8 +96,6 @@ private struct ClampedFitHeightApp: App {
 
 @Suite("Panel lifecycle, shortcuts and content sizing")
 struct PanelLifecycleTests {
-  init() { ensureTestGPUBackendRegistered() }
-
   @Test(
     "Blocker 4: Registering a shortcut via @Environment(\\.globalShortcuts) from @AppActor works")
   func environmentGlobalShortcutsRegistersFromAppActor() async throws {

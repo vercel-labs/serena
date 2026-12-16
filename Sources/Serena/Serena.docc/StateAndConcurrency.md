@@ -5,9 +5,15 @@ Structure reactive models, scoped view updates, structured async tasks, and two-
 ## The @AppActor and @RenderActor split
 
 Use `@AppActor` (also called ``UIActor``) for view models and view evaluation. This actor
-also isolates ``/SerenaTesting/HeadlessSession``. The runtime transfers ownership of each
-noncopyable `SceneCommit` to `@RenderActor`, which samples motion and live values on a dedicated
-thread before encoding and submitting frames. See <doc:Architecture> for the full handoff.
+also isolates ``/SerenaTesting/HeadlessSession``. All windows in a process share one dedicated
+app worker. It reserves an 8 MiB stack for synchronous view evaluation and layout. A long
+synchronous operation on this actor delays input and commits for every window. Keep work
+between suspension points short and move CPU-intensive tasks to `@concurrent` functions.
+
+The runtime transfers ownership of each noncopyable `SceneCommit` to `@RenderActor`, which
+samples motion and live values on its own dedicated thread before encoding and submitting
+frames. The desktop event loop services `@MainActor` separately. Use actor isolation and
+`await` when calling across these boundaries. See <doc:Architecture> for the full handoff.
 
 ## Modeling state with @Observable and ObservedSubtree
 

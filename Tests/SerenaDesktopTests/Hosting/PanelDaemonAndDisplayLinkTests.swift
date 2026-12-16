@@ -270,8 +270,6 @@ private struct DaemonMenuBarApp: App {
 
 @Suite("OverlayPanel, ContentSizing, Daemon Mode, & 120 Hz DisplayLink UI")
 struct PanelDaemonAndDisplayLinkTests {
-  init() { ensureTestGPUBackendRegistered() }
-
   @Test("ABI & memory layout budgets hold for panel environment keys")
   func memoryLayoutInvariants() {
     #expect(MemoryLayout<GPUInstance>.size == 128)

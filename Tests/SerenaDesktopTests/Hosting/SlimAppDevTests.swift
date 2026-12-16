@@ -30,8 +30,6 @@ private struct Phase45SlimPreviewApp: App {
 
 @Suite("Slim App Dev-Mode Overrides", .serialized)
 struct SlimAppDevTests {
-  init() { ensureTestGPUBackendRegistered() }
-
   @Test("SlimAppDevOverrides resolves SERENA_DEV_* env variables via SerenaConfiguration")
   func resolvesEnvironmentOverrides() {
     let resolved = SerenaConfiguration.withValues([

@@ -1,6 +1,7 @@
 import Observation
 import SerenaA11y
 import SerenaCore
+import SerenaGPU
 import SerenaHost
 import SerenaHostSPI
 import SerenaLayout
@@ -149,7 +150,7 @@ private struct SafeAreaLeafView: View {
 
 @Suite("Window routing, drag regions and safe areas")
 struct WindowRoutingRegressionTests {
-  init() { ensureTestGPUBackendRegistered() }
+  init() { SerenaGPUBackend.registerAsDefaultPipelineBackend() }
 
   @Test("windowDragRegions subtracts interactive Button & TextField controls and respects modal")
   @AppActor

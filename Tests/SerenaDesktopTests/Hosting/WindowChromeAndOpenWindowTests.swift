@@ -2,6 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaDesktop
+import SerenaGPU
 import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
@@ -173,7 +174,7 @@ private struct SafeAreaProbeView: View {
 
 @Suite("Window Chrome, Safe Area, Drag Regions, Cursors, & OpenWindow")
 struct WindowChromeAndOpenWindowTests {
-  init() { ensureTestGPUBackendRegistered() }
+  init() { SerenaGPUBackend.registerAsDefaultPipelineBackend() }
 
   @Test("Memory layout invariants hold: GPUInstance=128B, EnvironmentValues=8B, EnvDep<=32B")
   func memoryLayoutInvariants() {
