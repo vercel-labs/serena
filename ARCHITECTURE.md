@@ -10,7 +10,8 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
 1. `SerenaDesktop` runs `DesktopWindowLoop` on the OS main thread. Each slot owns its window,
    accessibility provider, and worker channels. `SerenaHost` handles SDL3 events and window
    operations. `SerenaUI` depends only on `SerenaHostSPI` for event values and service contracts.
-   `SerenaDesktop` selects live drivers; headless sessions can supply deterministic drivers.
+   `SerenaDesktop` selects live drivers from `SerenaDesktopServices`. Headless sessions can
+   supply deterministic drivers.
 2. On `@AppActor`, `SerenaUI` lowers views and updates state. `SerenaLayout` solves geometry,
    `SerenaText` shapes glyphs, `SerenaImage` decodes assets, `SerenaEdit` handles editing, and
    `SerenaA11y` exposes semantics. `SerenaRuntime` carries the result in a noncopyable
@@ -25,7 +26,10 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
    See [backend selection](Sources/Serena/Serena.docc/MetalAndGPUBackends.md).
 
 The [rendering audit](research/rendering.md) covers live subscription ownership, render
-scheduling, damage tracking, draw ordering and how to measure each path.
+scheduling, damage tracking, draw ordering and how to measure each path. The research
+plans cover a [Swift AppKit host](research/appkit-window-host.md), [native Wayland and
+Linux services](research/linux-desktop.md), and [direct Vulkan and D3D12
+rendering](research/native-gpu-backends.md).
 
 ## Keep dependencies local
 
@@ -36,6 +40,14 @@ scheduling, damage tracking, draw ordering and how to measure each path.
   `SerenaMetalInterop` (Metal, IOSurface),
   `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell` (desktop services), and
   `SerenaMacWebView` (AppKit, WebKit, Network, opt-in). Keep platform types out of shared signatures.
+- `SerenaA11y` projects the reachable semantic tree and computes changes. `SerenaAccessKit`
+  owns native text run IDs, callbacks and adapter lifetimes. Only the desktop composition
+  layer connects those adapters to a live window.
+- `SerenaDesktopServices` selects shell drivers and owns platform integration for credentials,
+  badges and displays. `CSerenaDesktopServices` handles Linux and Windows badges and display
+  events plus Windows credentials. Windows dialogs and launching call WinSDK directly.
+  Linux helper processes use `Subprocess`. `SerenaHost` owns SDL windowing independently. Run
+  `bash scripts/check-native-manifest.sh` to check the dependency boundaries.
 - The optional `SerenaWebView` product loads WebKitGTK and WebView2 through `CSerenaWebView`.
   The desktop loop supplies a typed parent descriptor even on the software renderer. Linux
   registers a bounded GTK pump and an optional shared Wayland display through `SerenaHostSPI`.
