@@ -1,47 +1,30 @@
 private import SerenaCore
-package import SerenaHostSPI
+internal import SerenaHostSPI
 private import Synchronization
 
-#if canImport(Subprocess)
+#if os(Linux)
   private import Subprocess
 #endif
 
-#if os(macOS)
-  internal import SerenaMacShell
-#endif
-
-/// Factory creating the default platform-appropriate `OSNotificationDriver`.
-package enum OSNotificationDriverFactory {
-  package static func makeDefault() -> any OSNotificationDriver {
-    #if os(macOS)
-      return MacOSNotificationDriver()
-    #elseif os(Linux)
-      return LinuxOSNotificationDriver()
-    #else
-      return UnsupportedOSNotificationDriver()
-    #endif
-  }
-}
-
 /// Linux desktop notification driver using `Subprocess` to invoke `notify-send` cleanly with
 /// direct argv arrays (zero shell invocation / zero shell injection).
-package final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
-  package let appName: String
+final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
+  let appName: String
   private let responses = Mutex<[OSNotificationResponse]>([])
 
-  package init(appName: String = "Serena") {
+  init(appName: String = "Serena") {
     self.appName = Self.sanitizeAppName(appName)
   }
 
   /// Strips NUL/control characters from an application name, defaulting to `"Serena"` if empty.
-  package static func sanitizeAppName(_ raw: String) -> String {
+  static func sanitizeAppName(_ raw: String) -> String {
     let filtered = raw.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }
     let trimmed = String(String.UnicodeScalarView(filtered)).trimmingASCIIWhitespace()
     return trimmed.isEmpty ? "Serena" : trimmed
   }
 
   /// Builds argv arguments for `notify-send` with `--` termination before positional summary/body.
-  package static func buildNotifySendArguments(
+  static func buildNotifySendArguments(
     _ spec: OSNotificationSpec,
     appName: String = "Serena"
   ) -> [String] {
@@ -67,7 +50,7 @@ package final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
     return args
   }
 
-  package func recordActionResponse(
+  func recordActionResponse(
     notificationID: String,
     actionID: String,
     wake: (@Sendable () -> Void)?
@@ -80,14 +63,14 @@ package final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
     wake?()
   }
 
-  package func post(
+  func post(
     _ spec: OSNotificationSpec,
     wake: (@Sendable () -> Void)?
   ) async -> OSNotificationDeliveryStatus {
     guard !spec.id.isEmpty && !spec.title.isEmpty else {
       return .failed("Notification id and title must be non-empty")
     }
-    #if canImport(Subprocess)
+    #if os(Linux)
       let args = Self.buildNotifySendArguments(spec, appName: appName)
       do {
         let result = try await Subprocess.run(
@@ -114,7 +97,7 @@ package final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
     #endif
   }
 
-  package func drainResponses() -> [OSNotificationResponse] {
+  func drainResponses() -> [OSNotificationResponse] {
     responses.withLock { current in
       guard !current.isEmpty else { return [] }
       var drained: [OSNotificationResponse] = []
@@ -123,7 +106,7 @@ package final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
     }
   }
 
-  package func shutdown() {
+  func shutdown() {
     responses.withLock { $0.removeAll(keepingCapacity: false) }
   }
 }

@@ -4,7 +4,7 @@ import SerenaUI
 import Testing
 
 #if os(macOS)
-  import SerenaDesktop
+  import SerenaDesktopServices
   import Synchronization
 #endif
 

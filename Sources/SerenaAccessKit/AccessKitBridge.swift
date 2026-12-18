@@ -1,3 +1,4 @@
+package import SerenaA11y
 package import SerenaLayout
 
 /// Stable C-ABI role codes matching AccessKit (`accesskit-c`) for AT-SPI, UIA, and NSAccessibility.
@@ -453,7 +454,7 @@ package struct AccessKitAdapter: Sendable {
   package func attachCurrentTree(windowHandle: UInt) {
     guard let tree = previousTree, isActive, let liveDriver else { return }
     let snapshot = AccessKitEncodedUpdate.encode(
-      diff: .diff(from: nil, to: tree), sequenceNumber: metrics.updatesEmitted, isInitialTree: true
+      .init(from: nil, to: tree), sequenceNumber: metrics.updatesEmitted
     )
     liveDriver.attachNativeAdapter(windowHandle: windowHandle, initialUpdate: snapshot)
   }
@@ -470,18 +471,14 @@ package struct AccessKitAdapter: Sendable {
     }
 
     let isInitial = previousTree == nil
-    let diff = SemanticTreeDiff.diff(from: previousTree, to: tree)
-    guard !diff.isEmpty else {
+    let changes = AccessKitTreeDiff(from: previousTree, to: tree)
+    guard !changes.semantic.isEmpty else {
       metrics.noopSubmissions += 1
       return nil
     }
 
     let nextSeq = metrics.updatesEmitted + 1
-    let update = AccessKitEncodedUpdate.encode(
-      diff: diff,
-      sequenceNumber: nextSeq,
-      isInitialTree: isInitial
-    )
+    let update = AccessKitEncodedUpdate.encode(changes, sequenceNumber: nextSeq)
 
     previousTree = tree
     lastUpdate = update

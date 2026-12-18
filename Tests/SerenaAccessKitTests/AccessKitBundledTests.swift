@@ -1,9 +1,10 @@
+import SerenaA11y
 import SerenaCore
 import SerenaLayout
 import Synchronization
 import Testing
 
-@testable import SerenaA11y
+@testable import SerenaAccessKit
 
 @Suite("AccessKitBundled")
 struct AccessKitBundledTests {

@@ -1,3 +1,5 @@
+package import SerenaA11y
+
 /// Incoming accessibility action dispatched from an OS screen reader or assistive technology.
 package struct AccessKitIncomingAction: Sendable, Equatable {
   package let targetID: SemanticNodeID
@@ -208,7 +210,7 @@ package final class AccessKitLiveDriver: Sendable {
 
   /// Whether a live platform OS accessibility adapter is currently attached to this driver.
   package var isAttachedToNativeAdapter: Bool {
-    nativeOpLock.withLock { $0.phase.adapter != nil }
+    nativeOpLock.withLock { $0.activeToken != nil }
   }
 
   /// Number of tree updates successfully delivered through a real native OS adapter.

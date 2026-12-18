@@ -1,4 +1,5 @@
 internal import SerenaCore
+internal import SerenaDesktopServices
 internal import SerenaHost
 package import SerenaHostSPI
 internal import SerenaLayout
@@ -143,9 +144,9 @@ internal final class DesktopDaemonRuntime: Sendable {
         explicitStorageProvider: options.appStorageProvider,
         credentialStorePolicy: options.credentialStorePolicy, launcherPolicy: options.launcherPolicy
       )
-    let trayDriver = options.trayDriverFactory?() ?? SystemTrayDriverFactory.makeDefault()
+    let trayDriver = options.trayDriverFactory?() ?? DesktopOSDrivers.makeSystemTray()
     let shortcutDriver =
-      options.shortcutDriverFactory?() ?? GlobalShortcutDriverFactory.makeDefault()
+      options.shortcutDriverFactory?() ?? DesktopOSDrivers.makeGlobalShortcut()
     self.trayCenter = SystemTrayCenter(driver: trayDriver)
     self.shortcutCenter = GlobalShortcutCenter(driver: shortcutDriver)
     self.shortcutCenter.enableThread0Marshalling(true)

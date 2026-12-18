@@ -1,7 +1,8 @@
 #if os(macOS) || os(Linux)
+  import SerenaA11y
   import Testing
 
-  @testable import SerenaA11y
+  @testable import SerenaAccessKit
 
   @Suite("Native AccessKit activation")
   struct AccessKitActivationTests {
@@ -134,7 +135,8 @@
       var adapter = AccessKitAdapter(liveDriver: driver)
       var tree = AccessKitLiveDriverMockTests.makeNativeTestTree()
       adapter.submit(tree, attachingWindow: 0x1000)
-      let callbacks = try #require(driver.nativeOpLock.withLock { $0.phase.adapter?.callbacks })
+      let token = try #require(driver.nativeOpLock.withLock { $0.activeToken })
+      let callbacks = try #require(AccessKitCallbacks.context(token))
       callbacks.deactivate()
       #expect(callbacks.actionTarget == nil)
       tree.nodes[2]?.label = "Resumed"

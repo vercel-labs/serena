@@ -1,4 +1,5 @@
 internal import SerenaCore
+internal import SerenaDesktopServices
 internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaUI

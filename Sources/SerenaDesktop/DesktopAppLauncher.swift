@@ -1,4 +1,5 @@
 package import SerenaA11y
+package import SerenaAccessKit
 package import SerenaCore
 package import SerenaHost
 public import SerenaHostSPI

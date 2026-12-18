@@ -1,3 +1,4 @@
+package import SerenaA11y
 private import SerenaLayout
 
 /// Structured flat + binary C-ABI-ready tree update for AT-SPI, UIA, and NSAccessibility.
@@ -61,11 +62,10 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
   }
 
   /// Encodes a minimal `SemanticTreeDiff` into flat C-ABI tables and deterministic wire bytes.
-  package static func encode(
-    diff: SemanticTreeDiff,
-    sequenceNumber: UInt64,
-    isInitialTree: Bool
-  ) -> Self {
+  internal static func encode(_ changes: AccessKitTreeDiff, sequenceNumber: UInt64) -> Self {
+    let diff = changes.semantic
+    let isInitialTree = diff.oldRootID == nil
+    var textDocuments: [SemanticNodeID: AccessKitTextDocument] = [:]
     var records: [AccessKitNodeRecord] = []
     records.reserveCapacity(diff.added.count + diff.updated.count)
     var flatChildren: [SemanticNodeID] = []
@@ -75,6 +75,7 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
 
     let changedNodes = (diff.added + diff.updated).sorted { $0.id < $1.id }
     for node in changedNodes {
+      if let document = changes.documents[node.id] { textDocuments[node.id] = document }
       records.append(
         buildRecord(
           node: node,
@@ -105,7 +106,7 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
       rootID: diff.newRootID,
       focusedID: diff.newFocusedID,
       nodes: records,
-      textDocuments: diff.textDocuments,
+      textDocuments: textDocuments,
       removedNodeIDs: diff.removed,
       childIDs: flatChildren,
       customActionSlices: customActionSlices,

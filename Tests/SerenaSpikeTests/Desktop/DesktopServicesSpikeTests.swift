@@ -11,8 +11,8 @@ import Testing
   @testable import SerenaMacShell
   @testable import SerenaMacWindow
 #elseif os(Linux) || os(Windows)
-  import CSDL3
-  @testable import SerenaHost
+  import CSerenaDesktopServices
+  @testable import SerenaDesktopServices
 #endif
 
 @Suite("Desktop OS services", .serialized)

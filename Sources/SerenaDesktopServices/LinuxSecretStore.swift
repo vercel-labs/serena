@@ -1,54 +1,26 @@
-private import SerenaCore
-public import SerenaHostSPI
+package import SerenaHostSPI
 
-#if canImport(Subprocess)
+#if os(Linux)
+  private import SerenaCore
   private import Subprocess
 #endif
-
-#if os(Windows)
-  private import SerenaHost
-#endif
-
-#if os(macOS)
-  internal import SerenaMacShell
-#endif
-
-/// Factory creating the default platform-appropriate `SecureCredentialStore`.
-public enum SecureCredentialStoreFactory {
-  public static func makeDefault(
-    policy: CredentialStorePolicy = .init()
-  ) -> any SecureCredentialStore {
-    #if os(macOS)
-      return MacKeychainStore(
-        accessibility: policy.accessibility, allowUserInteraction: policy.allowUserInteraction,
-        useDataProtectionKeychain: policy.useDataProtectionKeychain
-      )
-    #elseif os(Windows)
-      return WindowsCredentialStore()
-    #elseif os(Linux)
-      return LinuxSecretStore()
-    #else
-      return UnsupportedCredentialStore()
-    #endif
-  }
-}
 
 /// Linux Secret Service credential store backed by `Subprocess` invoking `secret-tool`, streaming
 /// secrets exclusively via stdin so credentials never appear in argv / `/proc/<pid>/cmdline`.
 package final class LinuxSecretStore: SecureCredentialStore, Sendable {
-  package static let maxSecretBytes: Int = 1_048_576
+  static let maxSecretBytes: Int = 1_048_576
 
   package init() {}
 
-  package static func buildStoreArguments(service: String, account: String) -> [String] {
+  static func buildStoreArguments(service: String, account: String) -> [String] {
     ["store", "--label=\(service):\(account)", "--", "service", service, "account", account]
   }
 
-  package static func buildLookupArguments(service: String, account: String) -> [String] {
+  static func buildLookupArguments(service: String, account: String) -> [String] {
     ["lookup", "--", "service", service, "account", account]
   }
 
-  package static func buildClearArguments(service: String, account: String) -> [String] {
+  static func buildClearArguments(service: String, account: String) -> [String] {
     ["clear", "--", "service", service, "account", account]
   }
 
@@ -63,7 +35,7 @@ package final class LinuxSecretStore: SecureCredentialStore, Sendable {
     guard secret.count <= Self.maxSecretBytes else {
       throw .platformFailure("Secret exceeds 1 MiB size cap")
     }
-    #if canImport(Subprocess)
+    #if os(Linux)
       let args = Self.buildStoreArguments(service: service, account: account)
       do {
         let result = try await Subprocess.run(
@@ -98,7 +70,7 @@ package final class LinuxSecretStore: SecureCredentialStore, Sendable {
     guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
       throw .invalidIdentifier
     }
-    #if canImport(Subprocess)
+    #if os(Linux)
       let args = Self.buildLookupArguments(service: service, account: account)
       do {
         let result = try await Subprocess.run(
@@ -126,7 +98,7 @@ package final class LinuxSecretStore: SecureCredentialStore, Sendable {
     guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
       throw .invalidIdentifier
     }
-    #if canImport(Subprocess)
+    #if os(Linux)
       let args = Self.buildClearArguments(service: service, account: account)
       do {
         let result = try await Subprocess.run(

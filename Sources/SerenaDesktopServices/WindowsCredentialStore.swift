@@ -1,5 +1,5 @@
 #if os(Windows)
-  private import CSDL3
+  private import CSerenaDesktopServices
   private import SerenaCore
   package import SerenaHostSPI
 

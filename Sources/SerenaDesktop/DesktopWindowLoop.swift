@@ -1,5 +1,6 @@
-internal import SerenaA11y
+internal import SerenaAccessKit
 internal import SerenaCore
+internal import SerenaDesktopServices
 internal import SerenaHost
 internal import SerenaHostSPI
 internal import SerenaRender

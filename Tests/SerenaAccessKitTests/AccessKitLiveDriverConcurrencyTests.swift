@@ -1,10 +1,10 @@
 #if os(macOS) || os(Linux)
+  import SerenaA11y
+  import SerenaAccessKit
   import SerenaCore
   import SerenaLayout
   import Synchronization
   import Testing
-
-  import SerenaA11y
 
   @Suite("AccessKitLiveDriver Concurrency & Re-entrancy")
   struct AccessKitLiveDriverConcurrencyTests {

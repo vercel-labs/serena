@@ -1,10 +1,11 @@
 #if os(macOS) || os(Linux)
+  import SerenaA11y
   import SerenaCore
   import SerenaLayout
   import Synchronization
   import Testing
 
-  @testable import SerenaA11y
+  @testable import SerenaAccessKit
 
   @Suite("AccessKitLiveDriver Native C-ABI Mock")
   struct AccessKitLiveDriverMockTests {

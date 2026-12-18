@@ -1,4 +1,5 @@
 import SerenaA11y
+import SerenaAccessKit
 import SerenaCharts
 import SerenaCore
 import SerenaLayout
@@ -34,8 +35,9 @@ struct ChartTests {
     #expect(group.role == .group)
     #expect(group.children.contains(bar.id))
     #expect(!bar.states.contains(.focusable))
-    let update = AccessKitEncodedUpdate.encode(
-      diff: .diff(from: nil, to: tree), sequenceNumber: 1, isInitialTree: true)
+    var adapter = AccessKitAdapter()
+    let submitted = adapter.submit(tree)
+    let update = try #require(submitted)
     let spoken = update.nodes.filter { $0.roleCode == .label }
     #expect(Set(spoken.compactMap { update.string(for: $0.label) }) == labels)
     #expect(spoken.first(where: { $0.id == bar.id })?.bounds == bar.bounds)

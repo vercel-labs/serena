@@ -1,0 +1,5 @@
+module CSerenaDesktopServices {
+    header "display_observer.h"
+    header "desktop_services.h"
+    export *
+}

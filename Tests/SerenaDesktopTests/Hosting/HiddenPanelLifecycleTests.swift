@@ -1,5 +1,5 @@
 import Observation
-import SerenaA11y
+import SerenaAccessKit
 import SerenaCore
 import SerenaDesktop
 import SerenaHostSPI

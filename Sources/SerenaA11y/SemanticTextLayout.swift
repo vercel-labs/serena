@@ -3,19 +3,19 @@ package import SerenaLayout
 /// Selectable graphemes in document order. A visual line can contain multiple directions
 /// or more word starts than the native byte-sized indices can address.
 package struct SemanticTextLayout: Sendable, Equatable {
-  internal struct Run: Sendable, Equatable {
-    let start: Int
-    let continuesLine: Bool
-    let rightToLeft: Bool
-    var bounds: LayoutRect
-    var lengths: [UInt8] = []
-    var wordStarts: [UInt8] = []
-    var positions: [Float] = []
-    var widths: [Float] = []
-    var value = ""
-    var endsParagraph = false
+  package struct Run: Sendable, Equatable {
+    package let start: Int
+    package let continuesLine: Bool
+    package let rightToLeft: Bool
+    package fileprivate(set) var bounds: LayoutRect
+    package fileprivate(set) var lengths: [UInt8] = []
+    package fileprivate(set) var wordStarts: [UInt8] = []
+    package fileprivate(set) var positions: [Float] = []
+    package fileprivate(set) var widths: [Float] = []
+    package fileprivate(set) var value = ""
+    package fileprivate(set) var endsParagraph = false
 
-    var end: Int { start + value.utf8.count }
+    package var end: Int { start + value.utf8.count }
 
     mutating func appendBounds(_ rect: LayoutRect) {
       let left = min(bounds.x, rect.x)
@@ -61,10 +61,10 @@ package struct SemanticTextLayout: Sendable, Equatable {
     }
   }
 
-  internal let source: String
-  internal let head: Int?
-  internal let upstream: Bool
-  internal private(set) var runs: [Run]
+  package let source: String
+  package let head: Int?
+  package let upstream: Bool
+  package private(set) var runs: [Run]
 
   /// One committed leaf can contain many visual lines. A block separator belongs to the
   /// preceding leaf, so the ordered start offsets are sufficient to locate every run.
@@ -81,6 +81,14 @@ package struct SemanticTextLayout: Sendable, Equatable {
   }
 
   package var leaves: [Leaf] = []
+
+  /// A layout is valid only for the measured UTF-8 sequence. Swift string equality
+  /// also accepts reordered combining marks, even when the byte counts agree.
+  package static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.head == rhs.head && lhs.upstream == rhs.upstream
+      && lhs.source.utf8.elementsEqual(rhs.source.utf8)
+      && lhs.runs == rhs.runs && lhs.leaves == rhs.leaves
+  }
 
   /// Map the immutable commit's run geometry into one presented frame. A translation
   /// only changes bounds. The character arrays are run-relative and can remain shared.
@@ -169,77 +177,5 @@ package struct SemanticTextLayout: Sendable, Equatable {
   private static func valid(_ rect: LayoutRect) -> Bool {
     rect.x.isFinite && rect.y.isFinite && rect.width >= 0 && rect.height >= 0
       && (rect.x + rect.width).isFinite && (rect.y + rect.height).isFinite
-  }
-}
-
-/// Run IDs live only in the native projection. Updating a field replaces its child list,
-/// retiring runs when lines disappear, a field becomes secure, or its subtree is removed.
-internal struct AccessKitTextDocument: Sendable, Equatable {
-  let layout: SemanticTextLayout
-  let ids: [SemanticNodeID]
-
-  struct Position: Equatable {
-    let id: SemanticNodeID
-    let character: Int
-  }
-
-  static func project(
-    _ nodes: [SemanticNodeID: SemanticNode]
-  ) -> [SemanticNodeID: AccessKitTextDocument] {
-    let editors = nodes.values.filter {
-      ($0.role == .textField || $0.role == .multilineTextField)
-        && $0.textSelection != nil && $0.value != nil
-    }.sorted { $0.id < $1.id }
-    var result: [SemanticNodeID: AccessKitTextDocument] = [:]
-    var allocated: Set<SemanticNodeID> = []
-    for editor in editors {
-      guard let value = editor.value else { continue }
-      let layout: SemanticTextLayout
-      if let shape = editor.textLayout, shape.source.utf8.elementsEqual(value.utf8) {
-        layout = shape
-      } else if let plain = SemanticTextLayout(source: value, fallbackBounds: editor.bounds) {
-        layout = plain
-      } else {
-        continue
-      }
-      // Start at a deterministic permutation of the owner. Reserve all reachable app IDs
-      // first, including unchanged nodes omitted from this delta and synthetic inline links.
-      var candidate = editor.id.rawValue &* 0x9E37_79B9_7F4A_7C15
-      let ids = layout.runs.map { _ in
-        repeat {
-          candidate &+= 1
-        } while nodes[SemanticNodeID(candidate)] != nil
-          || !allocated.insert(SemanticNodeID(candidate)).inserted
-        return SemanticNodeID(candidate)
-      }
-      result[editor.id] = Self(layout: layout, ids: ids)
-    }
-    return result
-  }
-
-  func selection(start: Int32, end: Int32) -> (anchor: Position, focus: Position)? {
-    guard start >= 0, end >= start else { return nil }
-    let lower = position(at: Int(start), upstream: start == end && layout.upstream)
-    let upper = start == end ? lower : position(at: Int(end), upstream: true)
-    return layout.head == Int(start) ? (upper, lower) : (lower, upper)
-  }
-
-  private func position(at offset: Int, upstream: Bool) -> Position {
-    let runs = layout.runs
-    var index = 0
-    while index + 1 < runs.count {
-      let run = runs[index]
-      if offset < run.end || (offset == run.end && upstream && !run.endsParagraph) { break }
-      index += 1
-    }
-    let run = runs[index]
-    var byte = run.start
-    var character = 0
-    for length in run.lengths {
-      byte += Int(length)
-      if byte > offset { break }
-      character += 1
-    }
-    return Position(id: ids[index], character: character)
   }
 }

@@ -1,5 +1,6 @@
 import Observation
 import SerenaA11y
+import SerenaAccessKit
 import SerenaCharts
 import SerenaCore
 import SerenaLayout
@@ -37,8 +38,9 @@ struct DomainTests {
     #expect(frame.pixel(x: 20, y: 60).b > frame.pixel(x: 20, y: 60).r)
     #expect(frame.pixel(x: 20, y: 50).r > frame.pixel(x: 20, y: 50).g)
     #expect(frame.pixel(x: 20, y: 10).g > frame.pixel(x: 20, y: 10).r)
-    let update = AccessKitEncodedUpdate.encode(
-      diff: .diff(from: nil, to: session.host.semanticTree), sequenceNumber: 1, isInitialTree: true)
+    var adapter = AccessKitAdapter()
+    let submitted = adapter.submit(session.host.semanticTree)
+    let update = try #require(submitted)
     let labels = update.nodes.filter { $0.roleCode == .label }
     func bounds(_ label: String) -> LayoutRect? {
       labels.first { update.string(for: $0.label) == label }?.bounds

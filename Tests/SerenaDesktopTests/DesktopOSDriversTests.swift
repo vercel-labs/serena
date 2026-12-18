@@ -4,10 +4,7 @@ import Synchronization
 import Testing
 
 @testable import SerenaDesktop
-
-#if os(Windows)
-  import SerenaHost
-#endif
+@testable import SerenaDesktopServices
 
 #if os(macOS)
   import SerenaMacShell
@@ -17,7 +14,7 @@ import Testing
 struct DesktopOSDriversTests {
   @Test("Production default factories never return Mock or InMemory test drivers")
   func productionFactoriesNeverReturnMocks() {
-    let tray = SystemTrayDriverFactory.makeDefault()
+    let tray = DesktopOSDrivers.makeSystemTray()
     #expect(!(tray is MockSystemTrayDriver))
     #if os(macOS)
       #expect(tray is MacSystemTrayDriver)
@@ -25,7 +22,7 @@ struct DesktopOSDriversTests {
       #expect(tray is UnsupportedSystemTrayDriver)
     #endif
 
-    let shortcuts = GlobalShortcutDriverFactory.makeDefault()
+    let shortcuts = DesktopOSDrivers.makeGlobalShortcut()
     #expect(!(shortcuts is MockGlobalShortcutDriver))
     #if os(macOS)
       #expect(shortcuts is MacGlobalShortcutDriver)
@@ -33,7 +30,7 @@ struct DesktopOSDriversTests {
       #expect(shortcuts is UnsupportedGlobalShortcutDriver)
     #endif
 
-    let notifications = OSNotificationDriverFactory.makeDefault()
+    let notifications = DesktopOSDrivers.makeNotifications()
     #expect(!(notifications is MockOSNotificationDriver))
     #if os(macOS)
       #expect(notifications is MacOSNotificationDriver)
@@ -55,7 +52,7 @@ struct DesktopOSDriversTests {
       #expect(credentials is UnsupportedCredentialStore)
     #endif
 
-    let menus = NativeMenuDriverFactory.makeDefault()
+    let menus = DesktopOSDrivers.makeNativeMenu()
     #expect(!(menus is MockNativeMenuDriver))
     #if os(macOS)
       #expect(menus is MacNativeMenuDriver)
@@ -63,7 +60,7 @@ struct DesktopOSDriversTests {
       #expect(menus is UnsupportedNativeMenuDriver)
     #endif
 
-    let dialogs = FileDialogDriverFactory.makeDefault()
+    let dialogs = DesktopOSDrivers.makeFileDialog()
     #expect(!(dialogs is MockFileDialogDriver))
     #if os(macOS)
       #expect(dialogs is MacFileDialogDriver)
@@ -75,19 +72,23 @@ struct DesktopOSDriversTests {
       #expect(dialogs is UnsupportedFileDialogDriver)
     #endif
 
-    let launcher = DesktopLauncherDriverFactory.makeDefault()
+    let launcher = DesktopOSDrivers.makeLauncher()
     #expect(launcher is SystemDesktopLauncherDriver)
   }
 
   @Test("DesktopOSDrivers.registerDefaultFactories wires SerenaHostSPI default coordinators")
   func registerDefaultFactoriesWiresCoordinators() {
     DesktopOSDrivers.registerDefaultFactories()
-    #expect(!(FileDialogCenter().driver is MockFileDialogDriver))
-    #expect(!(NativeMenuCenter().driver is MockNativeMenuDriver))
-    #expect(!(OSNotificationCenter().driver is MockOSNotificationDriver))
-    #expect(OSDesktopServices().driver is SystemDesktopLauncherDriver)
-    #expect(!(SystemTrayCenter().driver is MockSystemTrayDriver))
-    #expect(!(GlobalShortcutCenter().driver is MockGlobalShortcutDriver))
+    #expect(type(of: FileDialogCenter().driver) == type(of: DesktopOSDrivers.makeFileDialog()))
+    #expect(type(of: NativeMenuCenter().driver) == type(of: DesktopOSDrivers.makeNativeMenu()))
+    #expect(
+      type(of: OSNotificationCenter().driver) == type(of: DesktopOSDrivers.makeNotifications())
+    )
+    #expect(type(of: OSDesktopServices().driver) == type(of: DesktopOSDrivers.makeLauncher()))
+    #expect(type(of: SystemTrayCenter().driver) == type(of: DesktopOSDrivers.makeSystemTray()))
+    #expect(
+      type(of: GlobalShortcutCenter().driver) == type(of: DesktopOSDrivers.makeGlobalShortcut())
+    )
   }
 
   @Test("LinuxFileDialogDriver builds shell-injection-safe zenity/kdialog argv & parses stdout")

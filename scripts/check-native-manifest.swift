@@ -28,14 +28,20 @@ struct Manifest: Decodable {
 
   struct Dependency: Decodable {
     struct Edge: Decodable {
-      struct Condition: Decodable { let traits: [String]? }
+      struct Condition: Decodable {
+        let traits: [String]?
+        let platformNames: [String]?
+      }
       let name: String
       let traits: [String]?
+      let platforms: [String]?
 
       init(from decoder: any Decoder) throws {
         var values = try decoder.unkeyedContainer()
         name = try values.decode(String.self)
-        traits = try values.decodeIfPresent(Condition.self)?.traits
+        let condition = try values.decodeIfPresent(Condition.self)
+        traits = condition?.traits
+        platforms = condition?.platformNames
       }
     }
     struct Product: Decodable {
@@ -51,6 +57,7 @@ struct Manifest: Decodable {
         platforms = try values.decodeIfPresent(Condition.self)?.platformNames
       }
     }
+    let byName: Edge?
     let target: Edge?
     let product: Product?
   }
@@ -71,9 +78,58 @@ let libraries = ["SDL3": "CSDL3Bin", "AccessKit": "CAccessKitBin", "WGPU": "CWGP
   let host = "linux"
 #endif
 
+// Check the declared graph even on hosts where the conditional C targets are inactive.
+func checkBoundaries(_ targets: [Manifest.Target]) {
+  let graph = Dictionary(
+    uniqueKeysWithValues: targets.map { target in
+      (target.name, target.dependencies.compactMap { ($0.target ?? $0.byName)?.name })
+    })
+  func closure(of name: String) -> Set<String> {
+    precondition(graph[name] != nil, "Missing target \(name)")
+    var pending = [name]
+    var visited: Set<String> = []
+    while let next = pending.popLast() {
+      if visited.insert(next).inserted {
+        pending.append(contentsOf: graph[next] ?? [])
+      }
+    }
+    return visited
+  }
+
+  let native: Set<String> = [
+    "SerenaAccessKit", "CAccessKit", "CSerenaAccessKitBridge",
+    "SerenaDesktopServices", "CSerenaDesktopServices", "CSDL3", "CSerenaSDL3Bridge",
+  ]
+  for target in ["SerenaA11y", "SerenaUI", "SerenaTesting", "SerenaInspector"] {
+    let leaked = closure(of: target).intersection(native)
+    precondition(leaked.isEmpty, "\(target) depends on desktop adapters: \(leaked.sorted())")
+  }
+  let owners = [
+    "CAccessKit": "SerenaAccessKit", "CSerenaAccessKitBridge": "SerenaAccessKit",
+    "CSerenaDesktopServices": "SerenaDesktopServices",
+    "CSDL3": "SerenaHost", "CSerenaSDL3Bridge": "SerenaHost",
+  ]
+  let services = targets.first { $0.name == "SerenaDesktopServices" }?.dependencies ?? []
+  let bridge = services.compactMap(\.target).first { $0.name == "CSerenaDesktopServices" }
+  let subprocess = services.compactMap(\.product).first { $0.name == "Subprocess" }
+  precondition(
+    Set(bridge?.platforms ?? []) == ["linux", "windows"],
+    "Desktop service C calls are specific to Linux and Windows")
+  precondition(
+    subprocess?.platforms == ["linux"], "Desktop service helper processes are specific to Linux")
+
+  for (bridge, owner) in owners {
+    precondition(closure(of: owner).contains(bridge), "\(owner) must own \(bridge)")
+    for other in Set(owners.values) where other != owner {
+      precondition(!closure(of: other).contains(bridge), "\(other) must not depend on \(bridge)")
+    }
+  }
+}
+
 func check(_ mode: String, platform: String, includeWGPU: Bool = true, off: Bool = false) throws {
   let data = try Data(contentsOf: root.appendingPathComponent("\(mode).json"))
   let targets = try JSONDecoder().decode(Manifest.self, from: data).targets
+  checkBoundaries(targets)
   let inspector = targets.first { $0.name == "SerenaInspector" }
   let sockets = inspector?.dependencies.compactMap(\.product).first { $0.name == "NIOPosix" }
   let platforms = Set(sockets?.platforms ?? [])

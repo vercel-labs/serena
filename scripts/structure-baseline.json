@@ -15,12 +15,7 @@
     "family EntryMacro" : 3
   },
   "Sources/SerenaA11y" : {
-    "family AccessKitBridge" : 2,
-    "family AccessKitLiveDriver" : 3,
     "family FocusNavigation" : 2
-  },
-  "Sources/SerenaA11y/AccessKitNativeOpCoordinator.swift" : {
-    "@unchecked" : 1
   },
   "Sources/SerenaAppTooling" : {
     "family AppRunner" : 4,

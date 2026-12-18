@@ -1,10 +1,11 @@
 internal import CAccessKit
+private import SerenaA11y
 private import SerenaLayout
 
 /// Only the coordinator's current operation owner may use or free the native pointer.
 /// Callbacks use the generation token and synchronized trampoline, not the handle.
 @safe
-internal final class AccessKitNativeAdapterBox {
+internal struct AccessKitNativeAdapter: ~Copyable {
   @unsafe let pointer: UnsafeMutableRawPointer
   let token: UInt
   let callbacks: AccessKitActionTrampolineBox
@@ -31,7 +32,7 @@ internal enum AccessKitNativeDelivery {
     initialUpdate: AccessKitEncodedUpdate?,
     libraryBox: AccessKitLibraryBox,
     procs: AccessKitNativeProcs
-  ) -> AccessKitNativeAdapterBox? {
+  ) -> AccessKitNativeAdapter? {
     let trampolineBox = AccessKitActionTrampolineBox(
       driver: driver,
       initialUpdate: initialUpdate,
@@ -72,11 +73,11 @@ internal enum AccessKitNativeDelivery {
       AccessKitCallbacks.unregister(token)
       return nil
     }
-    return unsafe AccessKitNativeAdapterBox(adapterPtr, token: token, callbacks: trampolineBox)
+    return unsafe AccessKitNativeAdapter(adapterPtr, token: token, callbacks: trampolineBox)
   }
 
   static func freeAdapter(
-    _ adapter: AccessKitNativeAdapterBox,
+    _ adapter: consuming AccessKitNativeAdapter,
     libraryBox: AccessKitLibraryBox,
     procs: AccessKitNativeProcs
   ) {
@@ -90,7 +91,7 @@ internal enum AccessKitNativeDelivery {
     _ update: AccessKitEncodedUpdate,
     libraryBox: AccessKitLibraryBox,
     procs: AccessKitNativeProcs,
-    adapter: AccessKitNativeAdapterBox
+    adapter: borrowing AccessKitNativeAdapter
   ) -> Bool {
     withExtendedLifetime(libraryBox) {
       var payload = BuildPayload(update: update, callbacks: adapter.callbacks)
@@ -205,7 +206,7 @@ internal enum AccessKitNativeDelivery {
       )
     else { return }
     let callback = driver.nativeOpLock.withLock { slot -> AccessKitActionCallback? in
-      guard slot.phase.adapter?.token == token else { return nil }
+      guard slot.activeToken == token else { return nil }
       return slot.actionCallback
     }
     callback?(action)

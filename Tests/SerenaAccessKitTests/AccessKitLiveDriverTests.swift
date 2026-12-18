@@ -1,4 +1,5 @@
 import SerenaA11y
+import SerenaAccessKit
 import SerenaCore
 import SerenaLayout
 import Synchronization

@@ -281,7 +281,7 @@ jobs:
           $targets = @(
             "SerenaCoreTests", "SerenaLayoutTests", "SerenaMotionTests",
             "SerenaRenderTests", "SerenaRefTests", "SerenaTextTests",
-            "SerenaImageTests", "SerenaEditTests", "SerenaA11yTests",
+            "SerenaImageTests", "SerenaEditTests", "SerenaA11yTests", "SerenaAccessKitTests",
             "SerenaMainLoopTests", "SerenaHostTests", "SerenaDesktopTests", "SerenaUITests",
             "SerenaCodeTests", "SerenaMarkdownTests", "SerenaMermaidTests",
             "SerenaI18nTests", "SerenaWebViewTests", "SerenaPerfTests",

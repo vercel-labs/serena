@@ -95,7 +95,10 @@ Keep platform types out of shared interfaces. Apple integration lives in guarded
 | `SerenaMacShell` | Menus, shortcuts, notifications, and other macOS services |
 | `SerenaMacWebView` | AppKit and WebKit integration for the optional `SerenaWebView` product |
 
-Use narrow Swift wrappers for C boundaries such as `CWebGPU`, `CSDL3`, and `CAccessKit`.
+The semantic tree and its changes live in `SerenaA11y`. The desktop loop connects them
+to `SerenaAccessKit`, which owns native text runs and accessibility callbacks.
+`SerenaDesktopServices` supplies shell drivers independently of SDL windowing. The
+`SerenaHostSPI` contracts let headless tests supply drivers without native desktop libraries.
 For portable Foundation imports, see <doc:StateAndConcurrency>.
 
 ## See also

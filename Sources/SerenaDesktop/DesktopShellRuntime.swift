@@ -1,4 +1,5 @@
 internal import SerenaCore
+internal import SerenaDesktopServices
 internal import SerenaHost
 internal import SerenaHostSPI
 internal import SerenaUI
@@ -38,7 +39,7 @@ internal final class DesktopShellServicesRuntime: Sendable {
     let resolvedMetadata = AppMetadata.resolveDefault(explicit: explicitMetadata)
     self.appMetadata = resolvedMetadata
     let driver: any NativeMenuDriver =
-      useLiveOSDrivers ? NativeMenuDriverFactory.makeDefault() : MockNativeMenuDriver()
+      useLiveOSDrivers ? DesktopOSDrivers.makeNativeMenu() : MockNativeMenuDriver()
     self.menus = DesktopMenus(
       center: NativeMenuCenter(driver: driver), name: resolvedMetadata.displayName,
       commands: commandMenus)
@@ -51,10 +52,10 @@ internal final class DesktopShellServicesRuntime: Sendable {
       self.appStorageProvider = MemoryAppStorageProvider()
     }
     if useLiveOSDrivers {
-      self.fileDialogs = FileDialogCenter(driver: FileDialogDriverFactory.makeDefault())
-      self.notifications = OSNotificationCenter(driver: OSNotificationDriverFactory.makeDefault())
+      self.fileDialogs = FileDialogCenter(driver: DesktopOSDrivers.makeFileDialog())
+      self.notifications = OSNotificationCenter(driver: DesktopOSDrivers.makeNotifications())
       self.desktopServices = OSDesktopServices(
-        driver: DesktopLauncherDriverFactory.makeDefault(policy: launcherPolicy),
+        driver: DesktopOSDrivers.makeLauncher(policy: launcherPolicy),
         policy: launcherPolicy
       )
       self.credentialStore = SecureCredentialStoreFactory.makeDefault(policy: credentialStorePolicy)

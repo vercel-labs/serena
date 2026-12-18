@@ -15,10 +15,13 @@
 /// `pthread_cond_timedwait_relative_np` on Darwin and `CLOCK_MONOTONIC` on Linux/Android) and
 /// Windows `SRWLOCK`/`CONDITION_VARIABLE`.
 ///
-/// Designed for low-level thread handoffs (`DedicatedThreadExecutor`, `MainThreadAwaiter`,
-/// `SingleInstanceHandoff`, `DaemonWakeGate`) without Apple's `Dispatch`.
+/// State is transferred into the lock at initialization. All subsequent access requires the
+/// mutex, with `sending` enforcing isolation across the critical section. Raw lock and wait
+/// operations are available only to stateless conditions protecting external synchronization.
 @safe
-package final class OSConditionLock: @unchecked Sendable {
+package final class OSConditionLock<State: ~Copyable>: @unchecked Sendable {
+  private var state: State
+
   #if os(Windows)
     private let srwLock: UnsafeMutablePointer<SRWLOCK>
     private let cond: UnsafeMutablePointer<CONDITION_VARIABLE>
@@ -27,7 +30,12 @@ package final class OSConditionLock: @unchecked Sendable {
     private let cond: UnsafeMutablePointer<pthread_cond_t>
   #endif
 
-  package init() {
+  package convenience init() where State == Void {
+    self.init(())
+  }
+
+  package init(_ state: consuming sending State) {
+    self.state = state
     #if os(Windows)
       let lockPtr = UnsafeMutablePointer<SRWLOCK>.allocate(capacity: 1)
       let condPtr = UnsafeMutablePointer<CONDITION_VARIABLE>.allocate(capacity: 1)
@@ -73,8 +81,7 @@ package final class OSConditionLock: @unchecked Sendable {
     #endif
   }
 
-  /// Acquires the underlying mutex exclusively.
-  package func lock() {
+  private func acquire() {
     #if os(Windows)
       unsafe AcquireSRWLockExclusive(srwLock)
     #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -82,8 +89,7 @@ package final class OSConditionLock: @unchecked Sendable {
     #endif
   }
 
-  /// Releases the underlying mutex.
-  package func unlock() {
+  private func release() {
     #if os(Windows)
       unsafe ReleaseSRWLockExclusive(srwLock)
     #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -91,8 +97,39 @@ package final class OSConditionLock: @unchecked Sendable {
     #endif
   }
 
+  /// Recheck the predicate after each wakeup. Each access ends before the OS releases the
+  /// mutex. Once ready, the body sees the same state under the uninterrupted lock.
+  package func withState<Result: ~Copyable>(
+    waitingWhile shouldWait: (inout sending State) -> Bool = { _ in false },
+    _ body: (inout sending State) -> sending Result
+  ) -> sending Result {
+    acquire()
+    defer { release() }
+    while shouldWait(&state) {
+      waitForSignal()
+    }
+    return body(&state)
+  }
+
+  /// Transfer a value into the critical section. The body can move it into the protected
+  /// state or return ownership to the caller without exposing aliases to either side.
+  package func withState<Input: ~Copyable, Result: ~Copyable>(
+    transferring input: consuming sending Input,
+    _ body: (inout sending State, consuming sending Input) -> sending Result
+  ) -> sending Result {
+    acquire()
+    defer { release() }
+    return body(&state, input)
+  }
+
+  /// Acquires the underlying mutex exclusively.
+  package func lock() where State == Void { acquire() }
+
+  /// Releases the underlying mutex.
+  package func unlock() where State == Void { release() }
+
   /// Executes `body` while holding the lock.
-  package func withLock<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T {
+  package func withLock<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T where State == Void {
     lock()
     defer { unlock() }
     return try body()
@@ -100,7 +137,9 @@ package final class OSConditionLock: @unchecked Sendable {
 
   /// Atomically releases the lock and sleeps until woken by `signal()` or `broadcast()`, then
   /// reacquires the lock before returning. Caller must hold the lock.
-  package func wait() {
+  package func wait() where State == Void { waitForSignal() }
+
+  private func waitForSignal() {
     #if os(WASI)
       preconditionFailure("OSConditionLock.wait() cannot block on single-threaded WASI")
     #else
@@ -115,7 +154,7 @@ package final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Repeatedly calls `wait()` while `predicate()` remains `true`. Caller must hold the lock.
-  package func wait(while predicate: () -> Bool) {
+  package func wait(while predicate: () -> Bool) where State == Void {
     while predicate() {
       wait()
     }
@@ -127,7 +166,8 @@ package final class OSConditionLock: @unchecked Sendable {
   /// - Returns: `true` if `predicate()` became `false`, or `false` if the deadline elapsed while
   ///   `predicate()` remained `true`. Caller must hold the lock.
   @discardableResult
-  package func wait(timeoutMilliseconds: Int32, while predicate: () -> Bool) -> Bool {
+  package func wait(timeoutMilliseconds: Int32, while predicate: () -> Bool) -> Bool
+  where State == Void {
     if !predicate() {
       return true
     }

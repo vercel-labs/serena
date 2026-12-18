@@ -232,8 +232,8 @@ struct FocusAndModalEdgeCaseTests {
   }
 }
 
-@Suite("DiffJSONAndWireEdgeCases")
-struct DiffJSONAndWireEdgeCaseTests {
+@Suite("DiffAndJSONEdgeCases")
+struct DiffAndJSONEdgeCaseTests {
   @Test("Diff is NaN-idempotent, reachable-only, cycle-free, and updates old/new focused nodes")
   func diffAccuracyAndFocusSync() {
     let prov = SourceProvenance(fileID: "App/Diff.swift", line: 12, column: 3)
@@ -266,10 +266,10 @@ struct DiffJSONAndWireEdgeCaseTests {
     )
 
     // Identical NaN tree is diff-idempotent.
-    #expect(SemanticTreeDiff.diff(from: treeA, to: treeA).isEmpty == true)
+    #expect(SemanticTreeDiff.diff(from: .init(treeA), to: .init(treeA)).isEmpty == true)
 
     // Initial diff excludes detached node 77 and sanitizes cyclic/duplicate/dangling children.
-    let initial = SemanticTreeDiff.diff(from: nil, to: treeA)
+    let initial = SemanticTreeDiff.diff(from: nil, to: .init(treeA))
     #expect(initial.added.map(\.id) == [1, 2, 3])
     #expect(initial.added.first(where: { $0.id == 1 })?.children == [2, 3])
     #expect(initial.added.first(where: { $0.id == 2 })?.children.isEmpty == true)
@@ -281,7 +281,7 @@ struct DiffJSONAndWireEdgeCaseTests {
     // Moving focus 2 -> 3 includes BOTH old (2) and new (3) focused nodes in diff.updated.
     var treeB = treeA
     treeB.focusedID = 3
-    let focusDiff = SemanticTreeDiff.diff(from: treeA, to: treeB)
+    let focusDiff = SemanticTreeDiff.diff(from: .init(treeA), to: .init(treeB))
     #expect(focusDiff.focusChanged == true)
     #expect(focusDiff.updated.map(\.id) == [2, 3])
     #expect(focusDiff.updated.first(where: { $0.id == 2 })?.states.contains(.focused) == false)
@@ -309,85 +309,5 @@ struct DiffJSONAndWireEdgeCaseTests {
     let json = SemanticTreeJSON.encode(tree, includeProvenance: false, includeBounds: false)
     #expect(json.contains("\"id\":1"))
     #expect(json.contains("\"id\":5000"))
-  }
-
-  @Test(
-    "Wire format serializes customActionNames, canonicalizes -0.0, and clamps negative metadata")
-  func wireCustomActionsSanitizationAndStats() {
-    let prov = SourceProvenance(fileID: "App/Wire.swift", line: 5, column: 1)
-    let node = SemanticNode(
-      id: 1,
-      role: .button,
-      label: "Menu",
-      bounds: LayoutRect(x: -0.0, y: -0.0, width: -10.0, height: -0.0),
-      states: [.focusable, .focused],
-      supportedActions: [.press, .custom("archive"), .custom("pin")],
-      setIndex: -5,
-      setSize: -2,
-      textSelection: (-3)..<(-1),
-      provenance: prov
-    )
-    let tree = SemanticTree(rootID: 1, focusedID: nil, nodeList: [node])
-    var adapter = AccessKitAdapter()
-
-    guard let update = adapter.submit(tree), let rec = update.nodes.first else {
-      Issue.record("Expected encoded update")
-      return
-    }
-
-    // Stale .focused stripped when tree.focusedID == nil; -0.0 canonicalized to +0.0.
-    #expect((rec.statesBits & SemanticStates.focused.rawValue) == 0)
-    #expect(rec.bounds.x.bitPattern == Float(0.0).bitPattern)
-    #expect(rec.bounds.y.bitPattern == Float(0.0).bitPattern)
-    #expect(rec.bounds.width.bitPattern == Float(0.0).bitPattern)
-    #expect(rec.bounds.height.bitPattern == Float(0.0).bitPattern)
-
-    // Negative setIndex/setSize/textSelection clamped >= 0 (never conflated with -1 sentinel).
-    #expect(rec.setIndex == 0)
-    #expect(rec.setSize == 0)
-    #expect(rec.selectionStart == 0)
-    #expect(rec.selectionEnd == 0)
-
-    // Wire bytes include customActionSlices table + exact UTF-8 bytes in stringTable.
-    let expectedSize =
-      AccessKitEncodedUpdate.wireHeaderByteCount
-      + update.nodes.count * AccessKitEncodedUpdate.wireRecordByteCount
-      + (update.removedNodeIDs.count + update.childIDs.count + update.customActionSlices.count) * 8
-      + update.stringTable.count
-    #expect(update.wireBytes.count == expectedSize)
-    #expect(readUInt32LE(update.wireBytes, offset: 44) == 2)
-    #expect(update.customActionSlices.count == 2)
-    #expect(update.string(for: update.customActionSlices[0]) == "archive")
-    #expect(update.string(for: update.customActionSlices[1]) == "pin")
-
-    // Invalid/absent slices decode safely.
-    #expect(update.string(for: .absent) == nil)
-    #expect(update.string(for: AccessKitStringSlice(offset: 99_999, length: 4)) == nil)
-
-    // Honest stats and deactivate clearing lastUpdate.
-    #expect(adapter.stats.headlessDeliveries == 1)
-    #expect(adapter.stats.nativeDeliveries == 0)
-    #expect(adapter.stats.nativeAvailable == adapter.isNativeLibraryAvailable)
-    adapter.deactivate()
-    #expect(adapter.lastUpdate == nil)
-    #expect(adapter.previousTree == nil)
-
-    // Loader rejects interior NUL bytes safely.
-    let nulPath = "libaccesskit.dylib\0injected"
-    let nulLoader = AccessKitDynamicLoader(candidatePaths: [nulPath])
-    #expect(nulLoader.isAvailable == false)
-    #expect(nulLoader.hasSymbol("accesskit_node_new\0evil") == false)
-    #if os(WASI)
-      #expect(AccessKitDynamicLoader().probeResult.probedCandidates.isEmpty)
-    #else
-      #expect(!AccessKitDynamicLoader().probeResult.probedCandidates.isEmpty)
-    #endif
-  }
-
-  private func readUInt32LE(_ bytes: [UInt8], offset: Int) -> UInt32 {
-    UInt32(bytes[offset])
-      | (UInt32(bytes[offset + 1]) << 8)
-      | (UInt32(bytes[offset + 2]) << 16)
-      | (UInt32(bytes[offset + 3]) << 24)
   }
 }

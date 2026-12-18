@@ -4,6 +4,7 @@ import SerenaUI
 import Synchronization
 import Testing
 
+@testable import SerenaDesktopServices
 @testable import SerenaHost
 
 #if os(macOS) && SerenaMetal

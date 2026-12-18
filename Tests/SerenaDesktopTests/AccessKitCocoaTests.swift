@@ -1,5 +1,6 @@
 #if os(macOS)
   import SerenaA11y
+  import SerenaAccessKit
   import SerenaCore
   import SerenaHost
   import SerenaHostSPI

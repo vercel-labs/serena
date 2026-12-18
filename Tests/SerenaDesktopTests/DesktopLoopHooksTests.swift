@@ -1,4 +1,4 @@
-import SerenaA11y
+import SerenaAccessKit
 import SerenaCore
 import SerenaHostSPI
 import SerenaRender

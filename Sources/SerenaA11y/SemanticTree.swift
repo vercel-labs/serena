@@ -34,7 +34,7 @@ public struct SemanticNodeID:
   }
 }
 
-/// Canonical cross-platform accessibility and semantic role shared by AccessKit and agent `--tree`.
+/// Cross-platform semantic role for accessibility providers and the agent `--tree` command.
 @frozen
 public enum SemanticRole: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case window = 0
@@ -195,7 +195,7 @@ public enum LiveRegionPoliteness:
   }
 }
 
-/// Single node in Serena's unified semantic tree, shared by AccessKit and headless/live inspection.
+/// A semantic node shared by native accessibility providers and headless or live inspection.
 public struct SemanticNode: Sendable, Equatable {
   public var id: SemanticNodeID
   public var key: String?

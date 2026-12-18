@@ -76,6 +76,7 @@ default_suites=(
   SerenaImageTests
   SerenaEditTests
   SerenaA11yTests
+  SerenaAccessKitTests
   SerenaMainLoopTests
   SerenaRuntimeTests
   SerenaI18nTests

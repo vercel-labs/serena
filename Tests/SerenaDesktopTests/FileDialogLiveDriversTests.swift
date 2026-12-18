@@ -1,7 +1,7 @@
 import SerenaHostSPI
 import Testing
 
-@testable import SerenaDesktop
+@testable import SerenaDesktopServices
 
 @Suite("File Dialog Live Drivers Cancellation & Error Classification")
 struct FileDialogLiveDriversTests {

@@ -4,11 +4,10 @@ import Synchronization
 import Testing
 
 @testable import SerenaDesktop
+@testable import SerenaDesktopServices
 
 #if os(macOS)
   @testable import SerenaMacShell
-#elseif os(Windows)
-  @testable import SerenaHost
 #endif
 
 #if canImport(FoundationEssentials)

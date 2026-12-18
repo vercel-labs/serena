@@ -84,7 +84,7 @@ struct ImportPolicyAuditTests {
 
   private static let cLeaves: Set<Substring> = [
     "CAccessKit", "CSDL3", "CWebGPU", "CSerenaAccessKitBridge", "CSerenaAlloc", "CSerenaFonts",
-    "CSerenaMainLoopSignals", "CSerenaWindowsMainLoop",
+    "CSerenaDesktopServices", "CSerenaMainLoopSignals", "CSerenaWindowsMainLoop",
     "CSerenaSDL3Bridge", "CSerenaSymbols", "CSerenaWebView", "CSerenaWGPUBridge",
   ]
 

@@ -1,90 +1,17 @@
 private import SerenaLayout
 
-/// Minimal deterministic delta between two `SemanticTree` snapshots.
-///
-/// Diffing operates strictly over reachable nodes from `rootID` with deduplicated, cycle-free
-/// spanning-tree children, bit-aware `NaN`/`-0.0` bounds comparison, and synchronized `.focused`
-/// states so focus changes emit minimal updates for both old and new focused nodes.
-package struct SemanticTreeDiff: Sendable, Equatable {
-  package let added: [SemanticNode]
-  package let updated: [SemanticNode]
-  package let removed: [SemanticNodeID]
-  package let rootChanged: Bool
-  package let oldRootID: SemanticNodeID?
-  package let newRootID: SemanticNodeID
-  package let focusChanged: Bool
-  package let oldFocusedID: SemanticNodeID?
-  package let newFocusedID: SemanticNodeID?
+/// Reachable, visible nodes with a cycle-free child list and matching focus state.
+/// A virtualized row can keep its logical focus while absent from this projection.
+package struct SemanticTreeProjection: Sendable {
+  package let nodes: [SemanticNodeID: SemanticNode]
+  package let rootID: SemanticNodeID
+  package let focusedID: SemanticNodeID?
 
-  internal let textDocuments: [SemanticNodeID: AccessKitTextDocument]
-
-  /// Whether no reachable nodes, root ID, or focus changed between snapshots.
-  package var isEmpty: Bool {
-    added.isEmpty && updated.isEmpty && removed.isEmpty && !rootChanged && !focusChanged
-  }
-
-  /// Computes a minimal, deterministically ordered diff from `previous` (or `nil`) to `next`.
-  package static func diff(from previous: SemanticTree?, to next: SemanticTree) -> Self {
-    let nextReachable = canonicalReachableNodes(in: next)
-    var documents = AccessKitTextDocument.project(nextReachable)
-    // Virtualized rows may retain logical keyboard focus while outside the materialized
-    // tree. AccessKit requires its focus to resolve inside the reachable projection.
-    let nextFocus = next.focusedID.flatMap { nextReachable[$0]?.id }
-    guard let previous else {
-      let allAdded = nextReachable.values.sorted { $0.id < $1.id }
-      return Self(
-        added: allAdded,
-        updated: [],
-        removed: [],
-        rootChanged: true,
-        oldRootID: nil,
-        newRootID: next.rootID,
-        focusChanged: nextFocus != nil,
-        oldFocusedID: nil,
-        newFocusedID: nextFocus,
-        textDocuments: documents
-      )
-    }
-
-    let prevReachable = canonicalReachableNodes(in: previous)
-    let previousDocuments = AccessKitTextDocument.project(prevReachable)
-    let previousFocus = previous.focusedID.flatMap { prevReachable[$0]?.id }
-    var added: [SemanticNode] = []
-    var updated: [SemanticNode] = []
-    var removed: [SemanticNodeID] = []
-
-    for (id, nextNode) in nextReachable {
-      if let prevNode = prevReachable[id] {
-        if !nodesEqual(prevNode, nextNode) || previousDocuments[id] != documents[id] {
-          updated.append(nextNode)
-        } else {
-          documents.removeValue(forKey: id)
-        }
-      } else {
-        added.append(nextNode)
-      }
-    }
-
-    for id in prevReachable.keys where nextReachable[id] == nil {
-      removed.append(id)
-    }
-
-    added.sort { $0.id < $1.id }
-    updated.sort { $0.id < $1.id }
-    removed.sort()
-
-    return Self(
-      added: added,
-      updated: updated,
-      removed: removed,
-      rootChanged: previous.rootID != next.rootID,
-      oldRootID: previous.rootID,
-      newRootID: next.rootID,
-      focusChanged: previousFocus != nextFocus,
-      oldFocusedID: previousFocus,
-      newFocusedID: nextFocus,
-      textDocuments: documents
-    )
+  package init(_ tree: SemanticTree) {
+    let nodes = Self.canonicalReachableNodes(in: tree)
+    self.nodes = nodes
+    self.rootID = tree.rootID
+    self.focusedID = tree.focusedID.flatMap { nodes[$0]?.id }
   }
 
   private struct WalkFrame {
@@ -135,6 +62,64 @@ package struct SemanticTreeDiff: Sendable, Equatable {
     }
     return result
   }
+}
+
+/// Minimal deterministic delta between two `SemanticTree` snapshots.
+///
+/// Diffing operates strictly over reachable nodes from `rootID` with deduplicated, cycle-free
+/// spanning-tree children, bit-aware `NaN`/`-0.0` bounds comparison, and synchronized `.focused`
+/// states so focus changes emit minimal updates for both old and new focused nodes.
+package struct SemanticTreeDiff: Sendable, Equatable {
+  package let added: [SemanticNode]
+  package let updated: [SemanticNode]
+  package let removed: [SemanticNodeID]
+  package let rootChanged: Bool
+  package let oldRootID: SemanticNodeID?
+  package let newRootID: SemanticNodeID
+  package let focusChanged: Bool
+  package let oldFocusedID: SemanticNodeID?
+  package let newFocusedID: SemanticNodeID?
+
+  /// Whether no reachable nodes, root ID, or focus changed between snapshots.
+  package var isEmpty: Bool {
+    added.isEmpty && updated.isEmpty && removed.isEmpty && !rootChanged && !focusChanged
+  }
+
+  /// A consumer can invalidate an unchanged node when its own derived children change.
+  package static func diff(
+    from previous: SemanticTreeProjection?, to next: SemanticTreeProjection,
+    additionalChange: (SemanticNodeID) -> Bool = { _ in false }
+  ) -> Self {
+    let before = previous?.nodes ?? [:]
+    var added: [SemanticNode] = []
+    var updated: [SemanticNode] = []
+    if previous == nil { added.reserveCapacity(next.nodes.count) }
+
+    for (id, node) in next.nodes {
+      guard let previousNode = before[id] else {
+        added.append(node)
+        continue
+      }
+      if !nodesEqual(previousNode, node) || additionalChange(id) {
+        updated.append(node)
+      }
+    }
+
+    added.sort { $0.id < $1.id }
+    updated.sort { $0.id < $1.id }
+    let removed = before.keys.filter { next.nodes[$0] == nil }.sorted()
+    return Self(
+      added: added,
+      updated: updated,
+      removed: removed,
+      rootChanged: previous?.rootID != next.rootID,
+      oldRootID: previous?.rootID,
+      newRootID: next.rootID,
+      focusChanged: previous?.focusedID != next.focusedID,
+      oldFocusedID: previous?.focusedID,
+      newFocusedID: next.focusedID
+    )
+  }
 
   private static func normalizedFloatBits(_ value: Float) -> UInt32 {
     if value.isNaN { return Float.nan.bitPattern }
@@ -149,12 +134,20 @@ package struct SemanticTreeDiff: Sendable, Equatable {
       && normalizedFloatBits(lhs.height) == normalizedFloatBits(rhs.height)
   }
 
+  private static func valuesEqual(_ lhs: SemanticNode, _ rhs: SemanticNode) -> Bool {
+    // Selection and layout refer to UTF-8 offsets. Canonically equivalent spellings
+    // can move those offsets even when Swift considers the strings equal.
+    if lhs.textSelection != nil, let a = lhs.value, let b = rhs.value {
+      return a.utf8.elementsEqual(b.utf8)
+    }
+    return lhs.value == rhs.value
+  }
+
   private static func nodesEqual(_ lhs: SemanticNode, _ rhs: SemanticNode) -> Bool {
     lhs.id == rhs.id
       && lhs.key == rhs.key
       && lhs.role == rhs.role
       && lhs.label == rhs.label
-      && lhs.value == rhs.value
       && lhs.description == rhs.description
       && boundsEqual(lhs.bounds, rhs.bounds)
       && lhs.states == rhs.states
@@ -163,6 +156,8 @@ package struct SemanticTreeDiff: Sendable, Equatable {
       && lhs.setIndex == rhs.setIndex
       && lhs.setSize == rhs.setSize
       && lhs.textSelection == rhs.textSelection
+      && valuesEqual(lhs, rhs)
+      && lhs.textLayout == rhs.textLayout
       && lhs.provenance == rhs.provenance
       && lhs.children == rhs.children
   }

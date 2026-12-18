@@ -1,7 +1,8 @@
+import SerenaA11y
 import SerenaLayout
 import Testing
 
-@testable import SerenaA11y
+@testable import SerenaAccessKit
 
 @Suite("AccessKit text providers")
 struct AccessKitTextRunTests {
@@ -74,6 +75,38 @@ struct AccessKitTextRunTests {
     #expect(adapter.submit(SemanticTree(rootID: 1, nodeList: [editor])) == nil)
   }
 
+  @Test("A reordered combining mark invalidates measured text with unchanged run IDs")
+  func changedLayoutSpelling() throws {
+    let value = "e\u{301}\u{327}"
+    let reordered = "e\u{327}\u{301}"
+    #expect(value == reordered)
+    #expect(value.utf8.count == reordered.utf8.count)
+    let measured = LayoutRect(x: 4, y: 6, width: 10, height: 12)
+    let fallback = LayoutRect(x: 0, y: 0, width: 120, height: 32)
+    func layout(_ source: String) -> SemanticTextLayout? {
+      SemanticTextLayout(source: source, fallbackBounds: fallback) { _, _ in (measured, false) }
+    }
+    let editor = SemanticNode(
+      id: 1, role: .textField, value: value, bounds: fallback, textSelection: 0..<0,
+      textLayout: layout(value))
+    var tree = SemanticTree(rootID: 1, nodeList: [editor])
+    var adapter = AccessKitAdapter()
+    let initial = adapter.submit(tree)
+    let first = try #require(initial?.textDocuments[1])
+    #expect(first.layout.runs.first?.bounds == measured)
+
+    tree.nodes[1]?.textLayout = layout(reordered)
+    let changed = adapter.submit(tree)
+    let next = try #require(changed?.textDocuments[1])
+    #expect(next.ids == first.ids)
+    #expect(next.layout.runs.first?.bounds == fallback)
+    #expect(adapter.submit(tree) == nil)
+
+    tree.nodes[1]?.textLayout = layout(value)
+    let restored = adapter.submit(tree)
+    #expect(restored?.textDocuments[1] == first)
+  }
+
   @Test("An inserted semantic sibling displaces colliding runs even on unchanged editors")
   func runIdentity() throws {
     var adapter = AccessKitAdapter()
@@ -89,9 +122,13 @@ struct AccessKitTextRunTests {
     let second = try #require(initial?.textDocuments[2])
     #expect(Set(first.ids + second.ids).count == 3)
     #expect(second.layout.runs.first?.value == "")
+    let logical = SemanticTreeProjection(tree)
     let colliding = try #require(first.ids.first)
     tree.nodes[0]?.children.append(colliding)
     tree.nodes[colliding] = SemanticNode(id: colliding, role: .button)
+    let semantic = SemanticTreeDiff.diff(from: logical, to: .init(tree))
+    #expect(semantic.updated.map(\.id) == [0])
+    #expect(semantic.added.map(\.id) == [colliding])
     let delta = adapter.submit(tree)
     let displaced = try #require(delta?.textDocuments[1])
     #expect(!displaced.ids.contains(colliding))

@@ -1,5 +1,5 @@
 #if os(Linux) || os(Windows)
-  internal import CSDL3
+  internal import CSerenaDesktopServices
   private import SerenaCore
   internal import SerenaHostSPI
 

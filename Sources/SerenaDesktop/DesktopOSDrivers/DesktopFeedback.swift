@@ -6,7 +6,7 @@ private import Synchronization
 #if os(macOS)
   private import SerenaMacShell
 #elseif os(Linux) || os(Windows)
-  private import SerenaHost
+  private import SerenaDesktopServices
 #endif
 
 /// Only the latest badge matters when several app windows update in one pump cycle.

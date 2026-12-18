@@ -1,5 +1,6 @@
-package import SerenaA11y
+package import SerenaAccessKit
 internal import SerenaCore
+internal import SerenaDesktopServices
 private import SerenaGPU
 internal import SerenaHost
 package import SerenaHostSPI

@@ -1,3 +1,4 @@
+internal import SerenaA11y
 internal import Synchronization
 
 /// C userdata is a generation, never an address of Swift storage. Native accessibility
@@ -61,9 +62,7 @@ internal final class AccessKitActionTrampolineBox: Sendable {
       switch self {
       case .initial(let update): update
       case .committed(let tree, let sequence):
-        .encode(
-          diff: .diff(from: nil, to: tree), sequenceNumber: sequence, isInitialTree: true
-        )
+        .encode(.init(from: nil, to: tree), sequenceNumber: sequence)
       }
     }
   }

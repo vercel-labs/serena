@@ -80,6 +80,8 @@ All external SwiftPM dependencies resolve cleanly for `wasm32-unknown-wasip1`.
   `SerenaCharts`, `SerenaMermaid`, `SerenaCode`, `SerenaMarkdown`, `SerenaMetal`,
   `SerenaMetalInterop`, `SerenaGPU`, `SerenaMainLoop`, `SerenaWebView`, `SerenaTesting`,
   `SerenaFileWatching`, `SerenaPerf`, and `Macros` (`SerenaMacros` + host `SerenaMacrosPlugin`).
+- `SerenaAccessKit` supports headless encoding tests on WASI. `SerenaDesktopServices` builds
+  with unsupported drivers for unavailable services. Its helper process dependency is Linux-only.
 - **Desktop / POSIX-only boundaries**:
   - `CSDL3`: 64-bit `SerenaSDLDropEvent` layout assertions require pointer-width awareness.
   - `swift-subprocess`: unavailable on WASI; gated to `[.macOS, .linux, .windows]`.
@@ -118,7 +120,7 @@ Swift Unicode tables and `FoundationEssentials`.
   spinning indefinitely.
 - Use Swift's cooperative serial actor executors for `@AppActor` and `@RenderActor` on
   single-threaded WASI (`SerenaRuntime/Execution/Actors.swift`) without spawning `NativeWorker`.
-- Eliminate 32-bit `Int` traps across `SerenaA11y` (`AccessKitBridge+Encoding.swift`),
+- Eliminate 32-bit `Int` traps across `SerenaAccessKit` (`AccessKitEncodedUpdate.swift`),
   `SerenaImage` (`WebPDecoder.swift`, `ColorGamut+ICC.swift`, `EXIFOrientation.swift`,
   `ImageSizing.swift`), and `SerenaText` SFNT/CFF/OpenType/color-glyph table parsers.
 - Exclude `Subprocess`, `NIOPosix`, and `SERENA_HAS_BUNDLED_WGPU` on WASI in `Package.swift`.

@@ -4,7 +4,7 @@
   import Synchronization
   import Testing
 
-  @testable import SerenaHost
+  @testable import SerenaDesktopServices
 
   #if canImport(FoundationEssentials)
     import FoundationEssentials

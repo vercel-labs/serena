@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 
 @testable import SerenaDesktop
-@testable import SerenaHost
+@testable import SerenaDesktopServices
 
 @Suite("Taskbar button lifetime")
 struct TaskbarBadgeTests {

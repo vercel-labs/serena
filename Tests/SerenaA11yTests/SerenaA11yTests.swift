@@ -77,6 +77,31 @@ struct SemanticTreeTests {
     #expect(tree.isInSubtree(999, of: 1) == false)
   }
 
+  @Test("Text deltas preserve UTF-8 offsets and presented run geometry")
+  func editorProjection() {
+    var tree = SemanticTree(
+      rootID: 1,
+      nodeList: [SemanticNode(id: 1, role: .textField, value: "é", textSelection: 0..<0)])
+    let composed = SemanticTreeProjection(tree)
+    tree.nodes[1]?.value = "e\u{301}"
+    let decomposed = SemanticTreeProjection(tree)
+    #expect(composed.nodes[1]?.value == decomposed.nodes[1]?.value)
+    let spelling = SemanticTreeDiff.diff(from: composed, to: decomposed)
+    #expect(spelling.updated.map(\.id) == [1])
+
+    func shape(_ x: Float) -> SemanticTextLayout? {
+      SemanticTextLayout(source: "e\u{301}", fallbackBounds: .zero) { _, _ in
+        (LayoutRect(x: x, y: 0, width: 10, height: 12), false)
+      }
+    }
+    tree.nodes[1]?.textLayout = shape(0)
+    let original = SemanticTreeProjection(tree)
+    tree.nodes[1]?.textLayout = shape(20)
+    let moved = SemanticTreeProjection(tree)
+    #expect(SemanticTreeDiff.diff(from: original, to: moved).updated.map(\.id) == [1])
+    #expect(SemanticTreeDiff.diff(from: moved, to: moved).isEmpty)
+  }
+
   @Test("SemanticTreeDiff computes minimal deterministic added, updated, removed, and focus diffs")
   func treeDiffMinimalUpdates() {
     let prov = SourceProvenance(fileID: "App/View.swift", line: 10, column: 3)
@@ -85,14 +110,14 @@ struct SemanticTreeTests {
     let n3 = SemanticNode(id: 3, role: .button, label: "Two", provenance: prov)
     let treeA = SemanticTree(rootID: 1, focusedID: 2, nodeList: [n1, n2, n3])
 
-    let initial = SemanticTreeDiff.diff(from: nil, to: treeA)
+    let initial = SemanticTreeDiff.diff(from: nil, to: .init(treeA))
     #expect(initial.added.map(\.id) == [1, 2, 3])
     #expect(initial.updated.isEmpty)
     #expect(initial.removed.isEmpty)
     #expect(initial.rootChanged == true)
     #expect(initial.focusChanged == true)
 
-    let same = SemanticTreeDiff.diff(from: treeA, to: treeA)
+    let same = SemanticTreeDiff.diff(from: .init(treeA), to: .init(treeA))
     #expect(same.isEmpty == true)
 
     let n1b = SemanticNode(id: 1, role: .window, provenance: prov, children: [2, 4])
@@ -100,7 +125,7 @@ struct SemanticTreeTests {
     let n4 = SemanticNode(id: 4, role: .text, label: "New", provenance: prov)
     let treeB = SemanticTree(rootID: 1, focusedID: 4, nodeList: [n1b, n2b, n4])
 
-    let delta = SemanticTreeDiff.diff(from: treeA, to: treeB)
+    let delta = SemanticTreeDiff.diff(from: .init(treeA), to: .init(treeB))
     #expect(delta.isEmpty == false)
     #expect(delta.added.map(\.id) == [4])
     #expect(delta.updated.map(\.id) == [1, 2])
@@ -429,112 +454,5 @@ struct FocusNavigationTests {
     let modalGrid = SemanticTree(rootID: 1, nodeList: [modalGridRoot, tl, bl, modalBox, tr, br])
     #expect(FocusNavigator.nextFocusable(from: 3, direction: .left, in: modalGrid) == nil)
     #expect(FocusNavigator.nextFocusable(from: 3, direction: .down, in: modalGrid) == 5)
-  }
-}
-
-@Suite("AccessKitBridge")
-struct AccessKitBridgeTests {
-  @Test("All SemanticRole cases map to non-unknown AccessKitRoleCode values")
-  func exhaustiveRoleMapping() {
-    var mapped: Set<AccessKitRoleCode> = []
-    for role in SemanticRole.allCases {
-      let code = AccessKitRoleCode(semanticRole: role)
-      #expect(code != .unknown)
-      mapped.insert(code)
-    }
-    #expect(mapped.count == SemanticRole.allCases.count)
-  }
-
-  @Test("AccessKitDynamicLoader safely probes missing libraries without link failure")
-  func dynamicLoaderSafeProbe() {
-    let missingPath = "/nonexistent/serena-test/libaccesskit_missing.so"
-    let probe = AccessKitDynamicLoader.probe(candidatePaths: [missingPath])
-    #expect(probe.isAvailable == false)
-    #expect(probe.loadedPath == nil)
-    #expect(probe.symbols == nil)
-    #expect(probe.probedCandidates == [missingPath])
-
-    let loader = AccessKitDynamicLoader(candidatePaths: [missingPath])
-    #expect(loader.isAvailable == false)
-    #expect(loader.canDeliverNativeUpdates() == false)
-    #expect(loader.hasSymbol("accesskit_node_new") == false)
-
-    let defaultProbe = AccessKitDynamicLoader.probe()
-    #if os(WASI)
-      #expect(defaultProbe.probedCandidates.isEmpty)
-    #else
-      #expect(!defaultProbe.probedCandidates.isEmpty)
-    #endif
-  }
-
-  @Test("AccessKitAdapter encodes minimal incremental updates, wire bytes, and delivery stats")
-  func adapterIncrementalEncodingAndStats() {
-    let prov = SourceProvenance(fileID: "App/Panel.swift", line: 20, column: 5)
-    let root = SemanticNode(id: 1, role: .window, label: "App", provenance: prov, children: [2, 3])
-    let input = SemanticNode(
-      id: 2,
-      key: "search",
-      role: .textField,
-      label: "Search",
-      value: "hello",
-      bounds: LayoutRect(x: 10, y: 10, width: 200, height: 30),
-      states: [.focusable],
-      supportedActions: [.focus, .setValue, .custom("clear")],
-      textSelection: 0..<5,
-      provenance: prov
-    )
-    let btn = SemanticNode(id: 3, role: .button, label: "Go", provenance: prov)
-    let tree1 = SemanticTree(rootID: 1, focusedID: 2, nodeList: [root, input, btn])
-
-    let loader = AccessKitDynamicLoader(candidatePaths: ["/nonexistent/libaccesskit.dylib"])
-    var adapter = AccessKitAdapter(loader: loader)
-
-    // 1. Initial full tree update.
-    let update1 = adapter.submit(tree1)
-    #expect(update1 != nil)
-    #expect(update1?.isInitialTree == true)
-    #expect(update1?.sequenceNumber == 1)
-    #expect(update1?.nodes.count == 3)
-    #expect(update1?.wireBytes.prefix(4).elementsEqual([0x53, 0x41, 0x31, 0x31]) == true)
-
-    if let update1, let inputRec = update1.nodes.first(where: { $0.id == 2 }) {
-      #expect(inputRec.roleCode == .textInput)
-      #expect(update1.string(for: inputRec.key) == "search")
-      #expect(update1.string(for: inputRec.label) == "Search")
-      #expect(update1.string(for: inputRec.value) == "hello")
-      #expect(inputRec.actionMask.contains(.setValue))
-      #expect(inputRec.actionMask.contains(.hasCustomActions))
-      #expect(Array(update1.customActions(for: inputRec)) == ["clear"])
-      #expect(inputRec.selectionStart == 0 && inputRec.selectionEnd == 5)
-    } else {
-      Issue.record("Expected encoded record for node 2")
-    }
-
-    // 2. Identical submission is a no-op.
-    #expect(adapter.submit(tree1) == nil)
-    #expect(adapter.stats.noopSubmissions == 1)
-
-    // 3. Incremental update: mutate node 2 value, remove node 3, update root children.
-    let root2 = SemanticNode(id: 1, role: .window, label: "App", provenance: prov, children: [2])
-    var input2 = input
-    input2.value = "hello world"
-    let tree2 = SemanticTree(rootID: 1, focusedID: 2, nodeList: [root2, input2])
-
-    let update2 = adapter.submit(tree2)
-    #expect(update2?.isInitialTree == false)
-    #expect(update2?.sequenceNumber == 2)
-    #expect(update2?.nodes.map(\.id) == [1, 2])
-    #expect(update2?.removedNodeIDs == [3])
-    #expect(adapter.stats.updatesEmitted == 2)
-    #expect(adapter.stats.headlessDeliveries == 2)
-    #expect(adapter.stats.totalNodesRemoved == 1)
-
-    // 4. Deactivate suppresses updates; reactivate sends fresh initial tree.
-    adapter.deactivate()
-    #expect(adapter.submit(tree2) == nil)
-    adapter.activate()
-    let update3 = adapter.submit(tree2)
-    #expect(update3?.isInitialTree == true)
-    #expect(update3?.sequenceNumber == 3)
   }
 }

@@ -1,4 +1,5 @@
 import SerenaCore
+import SerenaDesktopServices
 import SerenaHostSPI
 import SerenaRuntime
 import SerenaUI

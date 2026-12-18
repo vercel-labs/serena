@@ -1,4 +1,5 @@
 import CAccessKit
+import SerenaA11y
 import SerenaCore
 import SerenaEdit
 import SerenaHostSPI
@@ -9,7 +10,7 @@ import SerenaTesting
 import SerenaUI
 import Testing
 
-@testable import SerenaA11y
+@testable import SerenaAccessKit
 @testable import SerenaDesktop
 
 @Suite("AccessKit editor text")

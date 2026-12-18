@@ -18,17 +18,16 @@ let coreSwiftSettings: [SwiftSetting] = [
 let noBinaries = Context.environment["SERENA_DISABLE_BUNDLED_DEPS"] == "1"
 #if os(macOS) || os(iOS)
   let host = "macos"
-  let defaultTraits: Set<String> = ["SerenaMetal", "BundledSDL3", "BundledAccessKit"]
+#elseif os(Linux)
+  let host = "linux"
+#elseif os(Windows)
+  let host = "windows"
 #else
-  #if os(Linux)
-    let host = "linux"
-  #elseif os(Windows)
-    let host = "windows"
-  #else
-    let host = "all"
-  #endif
-  let defaultTraits: Set<String> = ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]
+  let host = "all"
 #endif
+let defaultTraits: Set<String> = [
+  host == "macos" ? "SerenaMetal" : "BundledWGPU", "BundledSDL3", "BundledAccessKit",
+]
 
 func module(
   _ name: String, _ dependencies: [Target.Dependency] = [],
@@ -52,6 +51,8 @@ func libraries(_ names: [String], on platforms: Platform...) -> [LinkerSetting] 
 }
 
 let desktop: [Platform] = [.macOS, .linux, .windows]
+let serviceBridge = Target.Dependency.target(
+  name: "CSerenaDesktopServices", condition: .when(platforms: [.linux, .windows]))
 let argumentParser: Target.Dependency = .product(
   name: "ArgumentParser", package: "swift-argument-parser")
 let logging = Target.Dependency.product(name: "Logging", package: "swift-log")
@@ -171,8 +172,7 @@ let package = Package(
     ),
     module(
       "SerenaMetalInterop", ["SerenaCore", "SerenaRender", macOS("SerenaMetal")],
-      linkerSettings: frameworks(["Metal", "IOSurface"], on: .macOS)
-    ),
+      linkerSettings: frameworks(["Metal", "IOSurface"], on: .macOS)),
     .target(name: "CWebGPU"),
     .target(
       name: "CSerenaWGPUBridge", dependencies: wgpuBinary,
@@ -183,8 +183,7 @@ let package = Package(
           [
             "d3dcompiler", "ws2_32", "userenv", "bcrypt", "ntdll", "opengl32", "propsys",
             "runtimeobject",
-          ], on: .windows)
-    ),
+          ], on: .windows)),
     .target(
       name: "SerenaGPU",
       dependencies: [
@@ -219,21 +218,21 @@ let package = Package(
         + libraries(["m", "dl", "pthread"], on: .linux)
         + libraries(
           ["bcrypt", "ntdll", "propsys", "runtimeobject", "uiautomationcore", "userenv", "ws2_32"],
-          on: .windows)
-    ),
+          on: .windows)),
+    module("SerenaA11y", ["SerenaCore", "SerenaLayout"]),
     module(
-      "SerenaA11y",
+      "SerenaAccessKit",
       [
         "CAccessKit", bundled("CSerenaAccessKitBridge", "BundledAccessKit"),
-        "SerenaCore", "SerenaLayout",
+        "SerenaA11y", "SerenaCore", "SerenaLayout",
       ]),
     module("SerenaEdit", ["SerenaCore", "SerenaText"]),
+    .target(name: "CSDL3"),
     .target(
-      name: "CSDL3",
+      name: "CSerenaDesktopServices",
       linkerSettings: libraries(
         ["user32", "advapi32", "gdi32", "ole32", "uuid", "comctl32"], on: .windows)
-        + libraries(["dl", "pthread"], on: .linux)
-    ),
+        + libraries(["dl", "pthread"], on: .linux)),
     .target(
       name: "CSerenaSDL3Bridge", dependencies: sdl3Binary,
       linkerSettings: frameworks(
@@ -247,14 +246,21 @@ let package = Package(
           [
             "user32", "gdi32", "winmm", "imm32", "ole32", "oleaut32", "version", "uuid", "advapi32",
             "setupapi", "shell32", "cfgmgr32",
-          ], on: .windows)
-    ),
+          ], on: .windows)),
     module("SerenaHostSPI", ["SerenaCore", "SerenaLayout"]),
+    module(
+      "SerenaDesktopServices",
+      [
+        "SerenaCore", "SerenaHostSPI", macOS("SerenaMacWindow"), macOS("SerenaMacShell"),
+        serviceBridge,
+        .product(
+          name: "Subprocess", package: "swift-subprocess", condition: .when(platforms: [.linux])),
+      ],
+      linkerSettings: libraries(["comdlg32", "shell32"], on: .windows)),
     .target(name: "CSerenaMainLoopSignals"),
     .target(
       name: "CSerenaWindowsMainLoop",
-      linkerSettings: libraries(["user32", "bcrypt"], on: .windows)
-    ),
+      linkerSettings: libraries(["user32", "bcrypt"], on: .windows)),
     module(
       "SerenaMainLoop",
       [
@@ -264,8 +270,7 @@ let package = Package(
       ]),
     module(
       "SerenaMacWindow", ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
-      linkerSettings: frameworks(["AppKit", "QuartzCore"], on: .macOS)
-    ),
+      linkerSettings: frameworks(["AppKit", "QuartzCore"], on: .macOS)),
     module(
       "SerenaMacShell", ["SerenaCore", "SerenaHostSPI", macOS("SerenaMacWindow")],
       linkerSettings: frameworks(
@@ -273,13 +278,11 @@ let package = Package(
           "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
           "AudioToolbox",
         ],
-        on: .macOS)
-    ),
+        on: .macOS)),
     module(
       "SerenaMacWebView",
       ["SerenaCore", "SerenaLayout", "SerenaHostSPI", macOS("SerenaMacWindow")],
-      linkerSettings: frameworks(["AppKit", "WebKit", "Network"], on: .macOS)
-    ),
+      linkerSettings: frameworks(["AppKit", "WebKit", "Network"], on: .macOS)),
     module(
       "SerenaHost",
       [
@@ -301,19 +304,15 @@ let package = Package(
       "SerenaDesktop",
       [
         "SerenaCore", "SerenaLayout", "SerenaRender", "SerenaGPU", "SerenaText",
-        "SerenaRuntime", "SerenaA11y", "SerenaHostSPI", "SerenaHost", "SerenaUI",
-        macOS("SerenaMacShell"),
+        "SerenaRuntime", "SerenaA11y", "SerenaAccessKit", "SerenaHostSPI", "SerenaHost", "SerenaUI",
+        "SerenaDesktopServices", macOS("SerenaMacShell"),
         .target(name: "SerenaMainLoop", condition: .when(platforms: [.linux, .windows])),
-        subprocess,
-      ],
-      linkerSettings: libraries(["comdlg32", "shell32"], on: .windows)
-    ),
+      ]),
     module("SerenaI18n", ["SerenaCore", "SerenaLayout", "SerenaUI"]),
     .target(
       name: "CSerenaWebView",
       linkerSettings: libraries(["dl"], on: .linux)
-        + libraries(["ole32", "user32", "gdi32"], on: .windows)
-    ),
+        + libraries(["ole32", "user32", "gdi32"], on: .windows)),
     module(
       "SerenaWebView",
       [
@@ -405,7 +404,7 @@ let package = Package(
       "SerenaChartsTests",
       [
         "SerenaCharts", "SerenaCore", "SerenaLayout", "SerenaUI", "SerenaTesting", "SerenaGPU",
-        "SerenaRender", "SerenaRuntime", "SerenaA11y", "SerenaRef",
+        "SerenaRender", "SerenaRuntime", "SerenaA11y", "SerenaAccessKit", "SerenaRef",
       ]),
     tests("SerenaImageTests", ["SerenaImage", "SerenaRender"]),
     tests(
@@ -421,6 +420,7 @@ let package = Package(
         "SerenaLayout", "SerenaMotion", "SerenaCore",
       ]),
     tests("SerenaA11yTests", ["SerenaA11y", "SerenaLayout", "SerenaCore"]),
+    tests("SerenaAccessKitTests", ["SerenaAccessKit", "SerenaA11y", "SerenaLayout", "SerenaCore"]),
     tests("SerenaEditTests", ["SerenaEdit", "SerenaText", "SerenaCore"]),
     tests("SerenaMainLoopTests", ["SerenaMainLoop", "SerenaHostSPI", "SerenaCore"]),
     tests(
@@ -444,15 +444,16 @@ let package = Package(
     tests(
       "SerenaDesktopTests",
       [
-        "SerenaDesktop", "SerenaUI", "SerenaHostSPI", "SerenaHost", "SerenaA11y", "SerenaGPU",
-        "SerenaRuntime", "SerenaRender", "SerenaLayout", "SerenaCore", "SerenaMotion",
+        "SerenaDesktop", "SerenaUI", "SerenaHostSPI", "SerenaHost", "SerenaA11y",
+        "SerenaAccessKit", "SerenaGPU", "SerenaRuntime", "SerenaRender", "SerenaLayout",
+        "SerenaCore", "SerenaMotion", "SerenaDesktopServices",
         macOS("SerenaMacWindow"), macOS("SerenaMacShell"),
       ]),
     tests(
       "SerenaUITests",
       [
         "SerenaImage", "SerenaUI", "SerenaDesktop", "SerenaHost", "SerenaHostSPI", "SerenaEdit",
-        "SerenaA11y", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaText",
+        "SerenaA11y", "SerenaAccessKit", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaText",
         "SerenaMotion", "SerenaLayout", "SerenaCore",
       ]),
     tests(
@@ -507,8 +508,8 @@ let package = Package(
       "SerenaSpikeTests",
       [
         "CAccessKit", "SerenaEdit", "SerenaCore", "SerenaPerf", "SerenaUI", "SerenaDesktop",
-        "SerenaWebView", "SerenaLayout", "SerenaCharts",
-        "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
+        "SerenaWebView", "SerenaLayout", "SerenaCharts", "SerenaAccessKit", "SerenaDesktopServices",
+        "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime", serviceBridge,
         "SerenaEndurance", "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI",
         "SerenaTesting", "SerenaRef", "CSDL3", macOS("SerenaMetal"), macOS("SerenaMacWebView"),
         macOS("SerenaMacWindow"), macOS("SerenaMacShell"), macOS("SerenaMetalInterop"),
