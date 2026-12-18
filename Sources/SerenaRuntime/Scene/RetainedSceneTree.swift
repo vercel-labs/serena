@@ -11,7 +11,7 @@ internal final class RetainedSceneTree {
     x: -1e6, y: -1e6, width: 2e6, height: 2e6
   )
 
-  internal var payloadsByID = PayloadTable()
+  internal private(set) var payloadsByID = PayloadTable()
   internal var lastPresentedByID: [NodeID: PresentedNode] = [:]
   internal var rootNodeID: NodeID?
   internal var committedNodeIDs: Set<NodeID> = []
@@ -22,15 +22,13 @@ internal final class RetainedSceneTree {
   internal var hitEntriesNeedRebuild: Bool = false
   internal var nextHitsScratch: [HitEntry] = []
   internal var activeLoopNodeIDs: Set<MotionNodeID> = []
-  internal let liveWakeRegistry = LiveWakeRegistry()
+  private var liveWakeRegistry: LiveWakeRegistry?
 
   internal func setLiveWakeHandler(_ handler: (@Sendable () -> Void)?) {
-    liveWakeRegistry.setHandler(handler, payloads: payloadsByID.values)
-  }
-
-  internal func syncLiveWakeBindingsIfNeeded() {
-    guard liveWakeRegistry.hasHandler else { return }
-    liveWakeRegistry.sync(payloads: payloadsByID.values)
+    liveWakeRegistry = nil
+    guard let handler else { return }
+    liveWakeRegistry = LiveWakeRegistry(handler: handler)
+    liveWakeRegistry?.retain(payloadsByID.values.span)
   }
 
   internal func hitEntries(viewport: SIMD2<Float>) -> [HitEntry] {
@@ -64,8 +62,7 @@ internal final class RetainedSceneTree {
   ) {
     let previousOrder = committedOrderValid ? committedOrder : priorOrder(of: committedNodeIDs)
     let previousExiting = exitingNodeIDs
-    updateCommittedPayloads(nodes, scroll: scroll, motionScene: motionScene)
-    committedOrderValid = true
+    updateCommittedPayloads(nodes, full: true, scroll: scroll, motionScene: motionScene)
     snapshotRemovedAndActiveNodesBeforeCommit(
       previousOrder: previousOrder, previousExiting: previousExiting,
       motionScene: motionScene, scroll: scroll
@@ -111,7 +108,6 @@ internal final class RetainedSceneTree {
     // Delta membership is unordered. Fence both exit scheduling and drawing to the prior tree.
     let removedIDs = removedIDs.count > 1 ? priorOrder(of: Set(removedIDs)) : removedIDs
     rootNodeID = newRootID
-    committedOrderValid = false
 
     for id in removedIDs {
       if let presented = motionScene.presentedNode(id: id.motionID) {
@@ -130,13 +126,7 @@ internal final class RetainedSceneTree {
       }
     }
 
-    for payload in nodes {
-      let id = payload.nodeID
-      committedNodeIDs.insert(id)
-      install(payload, motionScene: motionScene)
-      scroll.reconcile(for: id, spec: payload.scrollSpec)
-    }
-    syncLiveWakeBindingsIfNeeded()
+    updateCommittedPayloads(nodes, full: false, scroll: scroll, motionScene: motionScene)
 
     let removedMotionIDs: [MotionNodeID] =
       removedIDs.isEmpty ? [] : removedIDs.map(\.motionID)
@@ -303,25 +293,27 @@ extension RetainedSceneTree {
   }
 
   private func updateCommittedPayloads(
-    _ nodes: [PresentedNodePayload],
+    _ nodes: [PresentedNodePayload], full: Bool,
     scroll: ScrollCoordinator, motionScene: borrowing MotionScene
   ) {
-    rootNodeID = nodes.first?.nodeID
-    committedOrder.removeAll(keepingCapacity: true)
-    committedOrder.reserveCapacity(nodes.count)
-    committedNodeIDs.removeAll(keepingCapacity: true)
-    committedNodeIDs.reserveCapacity(nodes.count)
-    if payloadsByID.capacity < nodes.count {
-      payloadsByID.reserveCapacity(nodes.count)
+    committedOrderValid = full
+    if full {
+      rootNodeID = nodes.first?.nodeID
+      committedOrder.removeAll(keepingCapacity: true)
+      committedOrder.reserveCapacity(nodes.count)
+      committedNodeIDs.removeAll(keepingCapacity: true)
+      committedNodeIDs.reserveCapacity(nodes.count)
+      if payloadsByID.capacity < nodes.count { payloadsByID.reserveCapacity(nodes.count) }
     }
+    liveWakeRegistry?.retain(nodes.span)
     for payload in nodes {
       let id = payload.nodeID
-      committedOrder.append(id)
+      if full { committedOrder.append(id) }
       committedNodeIDs.insert(id)
-      install(payload, motionScene: motionScene)
+      let installed = resolvingCanvas(payload, motionScene: motionScene)
+      if let prior = payloadsByID.updateValue(installed) { liveWakeRegistry?.release(prior) }
       scroll.reconcile(for: id, spec: payload.scrollSpec)
     }
-    syncLiveWakeBindingsIfNeeded()
   }
 
   private func snapshotRemovedAndActiveNodesBeforeCommit(
@@ -376,16 +368,13 @@ extension RetainedSceneTree {
     scroll: ScrollCoordinator
   ) {
     if motionScene.exitingCount == 0 {
-      exitingNodeIDs.removeAll(keepingCapacity: true)
-      if !removedIDs.isEmpty {
-        var removedAny = false
-        for id in removedIDs where !committedNodeIDs.contains(id) {
-          if payloadsByID.removeValue(forKey: id) != nil { removedAny = true }
-          scroll.remove(for: id)
-          lastPresentedByID.removeValue(forKey: id)
-        }
-        if removedAny { syncLiveWakeBindingsIfNeeded() }
+      for id in removedIDs where !committedNodeIDs.contains(id) {
+        removePayload(for: id, scroll: scroll)
       }
+      // An exit can settle or reverse during a commit. Its retained descendants may
+      // have disappeared from the app tree several commits before this delta.
+      exitingNodeIDs.removeAll(keepingCapacity: true)
+      pruneUnreachablePayloads(scroll: scroll)
       return
     }
     var nextExiting: [NodeID] = []
@@ -433,13 +422,14 @@ extension RetainedSceneTree {
       }
     }
     let stalePayloads = payloadsByID.keys.filter { !retained.contains($0) }
-    for id in stalePayloads {
-      payloadsByID.removeValue(forKey: id)
-      scroll.remove(for: id)
-      lastPresentedByID.removeValue(forKey: id)
-      activeLoopNodeIDs.remove(id.motionID)
-    }
-    if !stalePayloads.isEmpty { syncLiveWakeBindingsIfNeeded() }
+    for id in stalePayloads { removePayload(for: id, scroll: scroll) }
+  }
+
+  private func removePayload(for id: NodeID, scroll: ScrollCoordinator) {
+    if let prior = payloadsByID.removeValue(forKey: id) { liveWakeRegistry?.release(prior) }
+    scroll.remove(for: id)
+    lastPresentedByID.removeValue(forKey: id)
+    activeLoopNodeIDs.remove(id.motionID)
   }
 
   /// Retained exit payloads outlive the app's outline generation. Append their referenced
@@ -491,7 +481,7 @@ extension RetainedSceneTree {
       if !payload.clipShapeTextInstances.isEmpty {
         payload.clipShapeTextInstances = payload.clipShapeTextInstances.mapValues(remap)
       }
-      payloadsByID[id] = payload
+      payloadsByID.updateValue(payload)
     }
     return result.records.isEmpty ? nil : result
   }

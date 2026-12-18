@@ -77,17 +77,14 @@ extension PresentedNodePayload {
 }
 
 extension RetainedSceneTree {
-  internal func install(
+  internal func resolvingCanvas(
     _ payload: PresentedNodePayload, motionScene: borrowing MotionScene
-  ) {
+  ) -> PresentedNodePayload {
     let id = payload.nodeID
     guard let next = payload.visual.canvasAnimation,
       let previous = payloadsByID[id], let old = previous.visual.canvasAnimation,
       old.type == next.type, old.target.count == next.target.count
-    else {
-      payloadsByID[id] = payload
-      return
-    }
+    else { return payload }
     let prior = previous.cold.value?.canvasTransition
     let progress = motionScene.store.value(node: id.motionID, property: .contentTransition) ?? 1
     let origin: [Double]?
@@ -105,6 +102,6 @@ extension RetainedSceneTree {
       let transition = CanvasTransition(origin: origin)
       updated.cold.mutate(default: .empty) { $0.canvasTransition = transition }
     }
-    payloadsByID[id] = updated
+    return updated
   }
 }

@@ -18,24 +18,22 @@ internal struct PayloadTable: Sendable {
   }
 
   internal subscript(nodeID: NodeID) -> PresentedNodePayload? {
-    get {
-      guard let idx = slotByID[nodeID] else { return nil }
-      return storage[Int(idx)]
+    guard let idx = slotByID[nodeID] else { return nil }
+    return storage[Int(idx)]
+  }
+
+  /// Return the displaced payload so the scene can retire its wake references without
+  /// another lookup or a separate node-to-source index.
+  @discardableResult
+  internal mutating func updateValue(_ payload: PresentedNodePayload) -> PresentedNodePayload? {
+    if let idx = slotByID[payload.nodeID] {
+      let previous = storage[Int(idx)]
+      storage[Int(idx)] = payload
+      return previous
     }
-    set {
-      if let payload = newValue {
-        precondition(payload.nodeID == nodeID, "PayloadTable key mismatch")
-        if let existingIdx = slotByID[nodeID] {
-          storage[Int(existingIdx)] = payload
-        } else {
-          let nextIdx = Int32(storage.count)
-          storage.append(payload)
-          slotByID[nodeID] = nextIdx
-        }
-      } else {
-        _ = removeValue(forKey: nodeID)
-      }
-    }
+    slotByID[payload.nodeID] = Int32(storage.count)
+    storage.append(payload)
+    return nil
   }
 
   @discardableResult

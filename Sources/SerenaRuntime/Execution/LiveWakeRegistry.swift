@@ -1,6 +1,5 @@
 import SerenaCore
 internal import SerenaRender
-private import Synchronization
 
 private protocol LiveWakeSource: AnyObject, Sendable {
   func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken
@@ -27,130 +26,117 @@ extension ExternalTexture: LiveWakeSource {
   fileprivate func removeWakeObserver(_ token: LiveWakeToken) { wake.remove(token) }
 }
 
-/// Thread-safe registry tracking active `Live<T>`, `LiveUniforms`, and `LiveBars` wake observers
-/// bound to mounted nodes in `RenderPipeline`. Retains only weak references and invokes observer
-/// registration strictly outside its internal mutex.
-internal final class LiveWakeRegistry: Sendable {
-  private struct WeakWakeBinding: Sendable {
-    weak var source: (any LiveWakeSource)?
-    let token: LiveWakeToken
+/// A payload retains its ordinary sources directly. Texture IDs remain valid keys even
+/// when a producer unregisters between the payload's installation and removal.
+private enum WakeReference {
+  case binding(any LiveWakeSource)
+  case texture(ExternalTextureID)
+
+  enum Key: Hashable {
+    case binding(ObjectIdentifier)
+    case texture(ExternalTextureID)
   }
 
-  private struct State: Sendable {
-    var handler: (@Sendable () -> Void)?
-    var bindings: [ObjectIdentifier: WeakWakeBinding] = [:]
+  var key: Key {
+    switch self {
+    case .binding(let source): .binding(ObjectIdentifier(source))
+    case .texture(let id): .texture(id)
+    }
   }
 
-  private let hasHandlerFlag = Atomic<Bool>(false)
-  private let state = Mutex(State())
+  var source: (any LiveWakeSource)? {
+    switch self {
+    case .binding(let source): source
+    case .texture(let id): ExternalTextureRegistry.shared.texture(id)
+    }
+  }
+}
 
-  internal var hasHandler: Bool {
-    hasHandlerFlag.load(ordering: .relaxed)
+extension PresentedNodePayload {
+  /// Visit every occurrence, including repeated references in the same node. Installation
+  /// and removal use exactly the same traversal, independent of producer availability.
+  fileprivate func visitWakeReferences(_ visit: (WakeReference) -> Void) {
+    for background in sharedTextInstances.backgrounds {
+      if let hover = background.hover { visit(.binding(hover.target)) }
+    }
+    if let media = cold.value {
+      if let id = media.resolvedImage?.externalTextureID { visit(.texture(id)) }
+      for image in media.canvasResolvedImages.values {
+        if let id = image.externalTextureID { visit(.texture(id)) }
+      }
+      for image in media.clipShapeResolvedImages.values {
+        if let id = image.externalTextureID { visit(.texture(id)) }
+      }
+    }
+    guard let style = visual.cold.value else { return }
+    if let source = style.live.background { visit(.binding(source)) }
+    if let source = style.live.opacity { visit(.binding(source)) }
+    if let source = style.live.rotation { visit(.binding(source)) }
+    if let source = style.live.blur { visit(.binding(source)) }
+    if let source = style.live.offset { visit(.binding(source)) }
+    if let source = style.live.scale { visit(.binding(source)) }
+    if let source = style.live.cornerRadii { visit(.binding(source)) }
+    guard let effect = style.effectSpec else { return }
+    if let source = effect.liveUniforms { visit(.binding(source)) }
+    if let source = effect.uniforms { visit(.binding(source)) }
+    if let source = effect.liveBars { visit(.binding(source)) }
+    if let id = effect.auxiliary0 { visit(.texture(id)) }
+    if let id = effect.auxiliary1 { visit(.texture(id)) }
+  }
+}
+
+/// One observer per source per scene. Only the source invokes the Sendable handler from
+/// other threads. Membership and reference counts belong to the render actor.
+@RenderActor
+internal struct LiveWakeRegistry: ~Copyable {
+  private struct Registration {
+    weak let source: (any LiveWakeSource)?
+    let token: LiveWakeToken?
+    var references: UInt64 = 0
+
+    init(_ source: (any LiveWakeSource)?, handler: @escaping @Sendable () -> Void) {
+      self.source = source
+      token = source?.addWakeObserver(handler)
+    }
+
+    func cancel() {
+      if let token { source?.removeWakeObserver(token) }
+    }
+  }
+
+  private let handler: @Sendable () -> Void
+  private var registrations: [WakeReference.Key: Registration] = [:]
+
+  internal init(handler: @escaping @Sendable () -> Void) {
+    self.handler = handler
   }
 
   deinit {
-    clearAll()
+    for entry in registrations.values { entry.cancel() }
   }
 
-  internal func setHandler(
-    _ handler: (@Sendable () -> Void)?,
-    payloads: [PresentedNodePayload]
-  ) {
-    clearAll()
-    guard let handler else { return }
-    state.withLock { current in
-      current.handler = handler
-    }
-    hasHandlerFlag.store(true, ordering: .releasing)
-    sync(payloads: payloads)
-  }
-
-  internal func clearAll() {
-    hasHandlerFlag.store(false, ordering: .releasing)
-    let drained = state.withLock { current -> [WeakWakeBinding] in
-      current.handler = nil
-      let entries = Array(current.bindings.values)
-      current.bindings.removeAll(keepingCapacity: false)
-      return entries
-    }
-    for entry in drained {
-      entry.source?.removeWakeObserver(entry.token)
+  /// Count incoming references first so a source moving between nodes stays subscribed
+  /// throughout a commit, regardless of node order. Only the first use resolves a texture.
+  internal mutating func retain(_ payloads: Span<PresentedNodePayload>) {
+    let handler = self.handler
+    for i in payloads.indices {
+      payloads[i].visitWakeReferences { reference in
+        registrations[reference.key, default: Registration(reference.source, handler: handler)]
+          .references += 1
+      }
     }
   }
 
-  internal func sync(payloads: [PresentedNodePayload]) {
-    guard hasHandlerFlag.load(ordering: .acquiring) else { return }
-    var active: [ObjectIdentifier: any LiveWakeSource] = [:]
-    for payload in payloads {
-      for background in payload.sharedTextInstances.backgrounds {
-        if let s = background.hover?.target { active[ObjectIdentifier(s)] = s }
+  internal mutating func release(_ payload: borrowing PresentedNodePayload) {
+    payload.visitWakeReferences { reference in
+      guard let index = registrations.index(forKey: reference.key) else {
+        preconditionFailure("Unbalanced retained payload wake reference")
       }
-      if let id = payload.resolvedImage?.externalTextureID,
-        let stream = ExternalTextureRegistry.shared.texture(id)
-      {
-        active[ObjectIdentifier(stream)] = stream
+      if registrations.values[index].references == 1 {
+        registrations.remove(at: index).value.cancel()
+      } else {
+        registrations.values[index].references -= 1
       }
-      let v = payload.visual
-      guard v.hasColdState else { continue }
-      if let s = v.liveBackground { active[ObjectIdentifier(s)] = s }
-      if let s = v.liveOpacity { active[ObjectIdentifier(s)] = s }
-      if let s = v.liveRotation { active[ObjectIdentifier(s)] = s }
-      if let s = v.liveBlur { active[ObjectIdentifier(s)] = s }
-      if let s = v.liveOffset { active[ObjectIdentifier(s)] = s }
-      if let s = v.liveScale { active[ObjectIdentifier(s)] = s }
-      if let s = v.liveCornerRadii { active[ObjectIdentifier(s)] = s }
-      if let s = v.effectSpec?.liveUniforms { active[ObjectIdentifier(s)] = s }
-      if let s = v.effectSpec?.uniforms { active[ObjectIdentifier(s)] = s }
-      if let spec = v.effectSpec {
-        if let id = spec.auxiliary0, let s = ExternalTextureRegistry.shared.texture(id) {
-          active[ObjectIdentifier(s)] = s
-        }
-        if let id = spec.auxiliary1, let s = ExternalTextureRegistry.shared.texture(id) {
-          active[ObjectIdentifier(s)] = s
-        }
-      }
-      if let s = v.effectSpec?.liveBars { active[ObjectIdentifier(s)] = s }
     }
-
-    let (handler, toRemove, toAdd) = state.withLock {
-      current -> ((@Sendable () -> Void)?, [WeakWakeBinding], [any LiveWakeSource]) in
-      guard let activeHandler = current.handler else { return (nil, [], []) }
-      if active.isEmpty && current.bindings.isEmpty { return (nil, [], []) }
-      var removeList: [WeakWakeBinding] = []
-      for id in Array(current.bindings.keys) where active[id] == nil {
-        if let old = current.bindings.removeValue(forKey: id) { removeList.append(old) }
-      }
-      var addList: [any LiveWakeSource] = []
-      for (id, source) in active where current.bindings[id]?.source !== source {
-        if let stale = current.bindings.removeValue(forKey: id) { removeList.append(stale) }
-        addList.append(source)
-      }
-      return (activeHandler, removeList, addList)
-    }
-
-    for old in toRemove { old.source?.removeWakeObserver(old.token) }
-    guard let handler, !toAdd.isEmpty else { return }
-
-    var added: [(ObjectIdentifier, WeakWakeBinding)] = []
-    added.reserveCapacity(toAdd.count)
-    for source in toAdd {
-      added.append(
-        (
-          ObjectIdentifier(source),
-          WeakWakeBinding(source: source, token: source.addWakeObserver(handler))
-        )
-      )
-    }
-
-    let orphaned = state.withLock { current -> [WeakWakeBinding] in
-      guard current.handler != nil else { return added.map(\.1) }
-      var replaced: [WeakWakeBinding] = []
-      for (id, binding) in added {
-        if let existing = current.bindings[id] { replaced.append(existing) }
-        current.bindings[id] = binding
-      }
-      return replaced
-    }
-    for orphan in orphaned { orphan.source?.removeWakeObserver(orphan.token) }
   }
 }
