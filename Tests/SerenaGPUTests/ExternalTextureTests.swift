@@ -46,7 +46,12 @@ struct ExternalTextureTests {
     defer { registry.unregister(id: id) }
     let atlas = GPUInstance.image(rect: rect, uv: rect, pageIndex: 2)
     let scene = [atlas, quad(id, d), quad(id, d), atlas]
-    #expect(PinnedSpanPlanner.plan(instances: scene.span, range: 1..<2) == .singleUber(1..<2))
+    var externalDraws: [Range<Int>] = []
+    PinnedSpanPlanner.forEachDraw(instances: scene.span, range: 1..<2) { draw, kind in
+      #expect(kind == nil)
+      externalDraws.append(draw)
+    }
+    #expect(externalDraws == [1..<2])
     var composites: [GPUInstance] = []
     let layers = try GPUPreparedLayers<Int>(
       instances: scene.span, composites: &composites, layerPlan: .empty, maxDim: 64

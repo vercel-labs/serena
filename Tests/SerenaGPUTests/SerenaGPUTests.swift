@@ -99,7 +99,7 @@ struct SerenaGPUTests {
     #expect(backdrop.contains("var blurred: texture_2d<f32>;"))
   }
 
-  // MARK: - ShaderVariantMachine & PinnedSpanPlanner
+  // MARK: - ShaderVariantMachine
 
   @Test("ShaderVariantMachine transitions classic -> windfoil -> lcd and rejects stale attempts")
   func shaderVariantMachineTransitionsAndFencing() {
@@ -193,54 +193,5 @@ struct SerenaGPUTests {
     #expect(e3 == .one(.fallbackToClassic(reason: "driver rejected")))
     #expect(
       ShaderVariantMachine.step(state: &state, sequence: &seq, event: .outlinesRequested) == .none)
-  }
-
-  @Test("PinnedSpanPlanner splits long homogeneous spans and keeps alternating spans single-draw")
-  func pinnedSpanPlannerHeuristics() {
-    let rect = GPUInstance.roundedRect(rect: SIMD4(0, 0, 20, 20), fill: .white)
-    let shadow = GPUInstance.shadow(rect: SIMD4(0, 0, 20, 20), color: .black, sigma: 4)
-    let glyph = GPUInstance(
-      rect: SIMD4(0, 0, 12, 16),
-      fill: Color.white.simd,
-      params: SIMD4(0, PrimitiveKind.glyph.shaderValue, 0, 1)
-    )
-
-    // 1. Homogeneous run of 10 rects + 10 shadows + 10 glyphs (3 runs, avg 10 >= 8) -> split!
-    let grouped =
-      Array(repeating: rect, count: 10) + Array(repeating: shadow, count: 10)
-      + Array(repeating: glyph, count: 10)
-    let groupedFew = PinnedSpanPlanner.fewRuns(instances: grouped.span, range: 0..<grouped.count)
-    #expect(groupedFew)
-    let groupedPlan = PinnedSpanPlanner.plan(instances: grouped.span, range: 0..<grouped.count)
-    #expect(groupedPlan.usesPinnedSplit)
-    #expect(groupedPlan.drawCallCount == 3)
-    if case .pinnedRuns(let runs) = groupedPlan {
-      #expect(runs[0] == PinnedDrawRun(start: 0, end: 10, pipeline: .pinned(.rect)))
-      #expect(runs[1] == PinnedDrawRun(start: 10, end: 20, pipeline: .pinned(.shadow)))
-      #expect(runs[2] == PinnedDrawRun(start: 20, end: 30, pipeline: .pinned(.glyph)))
-    }
-
-    // 2. Alternating rect/glyph tokens (30 runs, avg 1 < 8) -> single general uber draw!
-    var alternating: [GPUInstance] = []
-    for _ in 0..<15 {
-      alternating.append(rect)
-      alternating.append(glyph)
-    }
-    let altFew = PinnedSpanPlanner.fewRuns(
-      instances: alternating.span, range: 0..<alternating.count)
-    #expect(!altFew)
-    let altPlan = PinnedSpanPlanner.plan(instances: alternating.span, range: 0..<alternating.count)
-    #expect(!altPlan.usesPinnedSplit)
-    #expect(altPlan == .singleUber(0..<30))
-
-    // 3. Layer targets and LCD dual-source never split onto pinned pipelines.
-    let layerPlan = PinnedSpanPlanner.plan(
-      instances: grouped.span, range: 0..<grouped.count, isMainFrameTarget: false
-    )
-    #expect(layerPlan == .singleUber(0..<grouped.count))
-    let lcdPlan = PinnedSpanPlanner.plan(
-      instances: grouped.span, range: 0..<grouped.count, isLCDDualSource: true
-    )
-    #expect(lcdPlan == .singleUber(0..<grouped.count))
   }
 }

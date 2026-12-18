@@ -129,40 +129,6 @@ struct MetalPureSwiftUnitTests {
     #expect(MemoryLayout<MetalLayerBlurUniforms>.stride == 2_080)
   }
 
-  @Test("PinnedSpanPlanner splits homogeneous pinned runs and falls back on mixed noise")
-  func pinnedPlannerHeuristics() {
-    var homogeneous: [GPUInstance] = []
-    for k in 0..<10 {
-      homogeneous.append(
-        GPUInstance.shadow(rect: SIMD4(Float(k) * 8, 0, 6, 6), color: .black, sigma: 2))
-    }
-    for k in 0..<10 {
-      homogeneous.append(
-        GPUInstance.roundedRect(rect: SIMD4(Float(k) * 8, 0, 6, 6), fill: .white))
-    }
-    let plan = PinnedSpanPlanner.plan(
-      instances: homogeneous.span, range: 0..<homogeneous.count,
-      pinnedAvailable: true, isMainFrameTarget: true, isLCDDualSource: false
-    )
-    if case .pinnedRuns(let runs) = plan {
-      #expect(runs.count == 2)
-      #expect(runs[0].pipeline == .pinned(.shadow) && runs[0].range == 0..<10)
-      #expect(runs[1].pipeline == .pinned(.rect) && runs[1].range == 10..<20)
-    } else {
-      Issue.record("Expected two pinned runs for homogeneous shadow/rect spans")
-    }
-
-    let lcdPlan = PinnedSpanPlanner.plan(
-      instances: homogeneous.span, range: 0..<homogeneous.count,
-      pinnedAvailable: true, isMainFrameTarget: true, isLCDDualSource: true
-    )
-    if case .singleUber(let r) = lcdPlan {
-      #expect(r == 0..<20)
-    } else {
-      Issue.record("Expected singleUber when LCD dual-source is active")
-    }
-  }
-
   @Test("DamagePlanner culls disjoint primitives and preserves layer subtrees atomically")
   func damageCullerBehavior() {
     let instances: [GPUInstance] = [

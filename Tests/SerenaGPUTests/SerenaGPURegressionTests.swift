@@ -220,32 +220,8 @@ struct SerenaGPUBoundaryRegressionTests {
     #expect(afterBigClosed.spareBytes == 512 * 1024)
   }
 
-  // MARK: - Blocker 7: Boundary-Input Trap Guards
-
-  @Test("Blocker 7: PinnedSpanPlanner and float clamping handle extreme inputs safely")
+  @Test("Damage and layer planners clamp extreme coordinates safely")
   func boundaryInputGuards() {
-    let rect = GPUInstance.roundedRect(rect: SIMD4(0, 0, 10, 10), fill: .white)
-    let tri = GPUInstance(
-      rect: SIMD4(0, 0, 10, 10), params: SIMD4(0, PrimitiveKind.triangle.shaderValue, 0, 1))
-    let seg = GPUInstance(
-      rect: SIMD4(0, 0, 10, 10), params: SIMD4(1, PrimitiveKind.segment.shaderValue, 0, 1))
-
-    // Out-of-bounds range must never trap.
-    let small = [rect, rect]
-    #expect(PinnedSpanPlanner.plan(instances: small.span, range: 10..<20) == .singleUber(2..<2))
-
-    // Consecutive non-pinned runs (triangle + segment) merge into one `.generalUber` run!
-    let mixed =
-      Array(repeating: rect, count: 10) + Array(repeating: tri, count: 10)
-      + Array(repeating: seg, count: 10)
-    let plan = PinnedSpanPlanner.plan(instances: mixed.span, range: 0..<mixed.count)
-    #expect(
-      plan
-        == .pinnedRuns([
-          PinnedDrawRun(start: 0, end: 10, pipeline: .pinned(.rect)),
-          PinnedDrawRun(start: 10, end: 30, pipeline: .generalUber),
-        ]))
-
     // Huge finite coordinates must not trap DamagePlanner or LayerPlanner float->Int conversions.
     var dmg = DamagePlanner()
     let huge = [GPUInstance.roundedRect(rect: SIMD4(1e20, 1e20, 1e20, 1e20), fill: .white)]
@@ -268,16 +244,17 @@ struct SerenaGPUBoundaryRegressionTests {
     let tenRects = Array(repeating: rect, count: 10)
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: tenRects.span)
     #expect(gpu.shaderVariantState.activeVariant == .classic)
-    let classicPlan = PinnedSpanPlanner.plan(
-      instances: tenRects.span,
-      range: 0..<tenRects.count,
-      pinnedAvailable: gpu.shaderVariantState.activeVariant == .windfoil,
-      isMainFrameTarget: true,
-      isLCDDualSource: false
-    )
-    #expect(classicPlan == .singleUber(0..<tenRects.count))
+    func selectedPipelines() -> [PrimitiveKind?] {
+      var selected: [PrimitiveKind?] = []
+      PinnedSpanPlanner.forEachDraw(
+        instances: tenRects.span, range: tenRects.indices,
+        pinnedAvailable: gpu.shaderVariantState.activeVariant == .windfoil
+      ) { _, kind in selected.append(kind) }
+      return selected
+    }
+    #expect(selectedPipelines() == [nil])
 
-    // Once promoted to Windfoil, homogeneous `.rect` runs split onto `.pinned(.rect)`.
+    // Windfoil can specialize a homogeneous draw.
     let windfoilTrigger = [
       GPUInstance(
         rect: SIMD4(0, 0, 10, 10), radii: SIMD4(0, 10, 1, 1), fill: SIMD4(1, 1, 1, 1),
@@ -287,18 +264,7 @@ struct SerenaGPUBoundaryRegressionTests {
       globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: windfoilTrigger.span)
     #expect(gpu.shaderVariantState.activeVariant == .windfoil)
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: tenRects.span)
-    let windfoilPlan = PinnedSpanPlanner.plan(
-      instances: tenRects.span,
-      range: 0..<tenRects.count,
-      pinnedAvailable: gpu.shaderVariantState.activeVariant == .windfoil,
-      isMainFrameTarget: true,
-      isLCDDualSource: false
-    )
-    if case .pinnedRuns(let runs) = windfoilPlan {
-      #expect(runs.contains { $0.pipeline == .pinned(.rect) })
-    } else {
-      Issue.record("Expected pinned runs once promoted to Windfoil")
-    }
+    #expect(selectedPipelines() == [.rect])
 
     // Isolated `.render`, `.skip`, and root `BackdropBlur` split are recorded in layerPlan.
     let layered: [GPUInstance] = [

@@ -197,29 +197,14 @@ extension MetalRenderer {
       glyphTexture: resources.glyphTexture(at: glyphPage),
       imageTexture: external ?? resources.imageTexture(at: imagePage)
     )
-    let spanPlan = PinnedSpanPlanner.plan(
-      instances: frame.instances.span,
-      range: range,
-      pinnedAvailable: frame.pinnedEnabled && effectiveVariant != .lcdDualSource,
-      isMainFrameTarget: isMainTarget,
+    try PinnedSpanPlanner.forEachDraw(
+      instances: frame.instances.span, range: range,
+      pinnedAvailable: frame.pinnedEnabled, isMainFrameTarget: isMainTarget,
       isLCDDualSource: blendMode == .dualSourceLCD
-    )
-    switch spanPlan {
-    case .singleUber(let fullRange):
+    ) { draw, pinnedKind throws(SerenaGPUError) in
       let pipe = try context.pipelines.uberPipeline(
-        variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil)
-      issueInstancedDraw(enc: enc, pipeline: pipe, range: fullRange)
-    case .pinnedRuns(let runs):
-      for run in runs {
-        let pinnedKind: PrimitiveKind? =
-          switch run.pipeline {
-          case .generalUber: nil
-          case .pinned(let kind): kind
-          }
-        let pipe = try context.pipelines.uberPipeline(
-          variant: effectiveVariant, blendMode: blendMode, pinnedKind: pinnedKind)
-        issueInstancedDraw(enc: enc, pipeline: pipe, range: run.range)
-      }
+        variant: effectiveVariant, blendMode: blendMode, pinnedKind: pinnedKind)
+      issueInstancedDraw(enc: enc, pipeline: pipe, range: draw)
     }
   }
 

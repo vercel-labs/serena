@@ -44,8 +44,12 @@ internal final class ExternalTextureWorkload {
       clipPx: SIMD4(0, 0, 300, 240), clipFade: .zero, opacity: 0.9, into: &instances)
     let range = (instances.count - 1)..<instances.count
     precondition(instances[range.lowerBound].externalTextureID == id)
-    let plan = PinnedSpanPlanner.plan(instances: instances.span, range: range)
-    precondition(plan == .singleUber(range))
+    var draws = 0
+    PinnedSpanPlanner.forEachDraw(instances: instances.span, range: range) { draw, kind in
+      precondition(draw == range && kind == nil)
+      draws += 1
+    }
+    precondition(draws == 1)
     precondition(wakes.wakes.load(ordering: .relaxed) > 0)
   }
 }

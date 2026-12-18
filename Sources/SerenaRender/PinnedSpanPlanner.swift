@@ -1,61 +1,5 @@
-/// Pipeline choice for a contiguous instance draw run.
-package enum PipelineChoice: BitwiseCopyable, Sendable, Equatable, Hashable {
-  case generalUber
-  case pinned(PrimitiveKind)
-}
-
-/// Contiguous instance subrange paired with the pipeline selected to draw it.
-package struct PinnedDrawRun: BitwiseCopyable, Sendable, Equatable {
-  package let start: Int
-  package let end: Int
-  package let pipeline: PipelineChoice
-
-  package init(start: Int, end: Int, pipeline: PipelineChoice) {
-    self.start = start
-    self.end = end
-    self.pipeline = pipeline
-  }
-
-  package var range: Range<Int> { start..<end }
-
-  package var count: Int { max(end - start, 0) }
-}
-
-/// Result of the `fewRuns` heuristic for a draw span.
-package enum SpanDrawPlan: Sendable, Equatable {
-  case singleUber(Range<Int>)
-  case pinnedRuns([PinnedDrawRun])
-
-  package var drawCallCount: Int {
-    switch self {
-    case .singleUber(let range):
-      return range.isEmpty ? 0 : 1
-    case .pinnedRuns(let runs):
-      return runs.count
-    }
-  }
-
-  package var usesPinnedSplit: Bool {
-    if case .pinnedRuns = self {
-      return true
-    }
-    return false
-  }
-}
-
-/// Heuristic deciding when to split homogeneous `.rect`/`.shadow`/`.glyph` spans onto kind-pinned
-/// fragment pipelines vs drawing one call with the general uber pipeline.
+/// Selects kind-pinned fragment pipelines for homogeneous stretches of a main-frame draw.
 package enum PinnedSpanPlanner {
-  /// Maximum number of homogeneous runs before pipeline switching outweighs smaller shaders.
-  package static let maxRuns = 64
-  /// Minimum average instances per run required to justify splitting multi-run spans.
-  package static let minAverageRunLength = 8
-
-  /// Returns whether `kind` has a dedicated pinned fragment pipeline.
-  package static func isPinnedKind(_ kind: PrimitiveKind) -> Bool {
-    kind == .rect || kind == .shadow || kind == .glyph
-  }
-
   /// Decodes the `PrimitiveKind` discriminant stored in `instance.params.y`.
   package static func decodeKind(_ instance: GPUInstance) -> PrimitiveKind? {
     let raw = instance.params.y
@@ -65,103 +9,60 @@ package enum PinnedSpanPlanner {
     return PrimitiveKind(rawValue: UInt8(rounded))
   }
 
-  /// Predicate over an instance `Span`: true for a single homogeneous run, or
-  /// `runs <= maxRuns && runs * minAverageRunLength <= span.count`.
-  package static func fewRuns(instances: Span<GPUInstance>, range: Range<Int>) -> Bool {
-    let lo = min(max(range.lowerBound, 0), instances.count)
-    let hi = min(max(range.upperBound, lo), instances.count)
-    let len = hi - lo
-    guard len > 0 else { return false }
-
-    var runCount = 0
-    var cursor = lo
-    while cursor < hi {
-      let first = decodeKind(instances[cursor])
-      cursor += 1
-      while cursor < hi && decodeKind(instances[cursor]) == first {
-        cursor += 1
-      }
-      runCount += 1
-      if runCount > maxRuns {
-        return false
-      }
+  private static func pinnedKind(_ kind: PrimitiveKind?) -> PrimitiveKind? {
+    switch kind {
+    case .rect, .shadow, .glyph: kind
+    default: nil
     }
-    return runCount <= 1 || (runCount <= maxRuns && runCount * minAverageRunLength <= len)
   }
 
-  /// Splits `range` into contiguous runs of equal `PrimitiveKind`.
-  package static func kindRuns(
-    instances: Span<GPUInstance>,
-    range: Range<Int>
-  ) -> [(kind: PrimitiveKind?, range: Range<Int>)] {
-    let lo = min(max(range.lowerBound, 0), instances.count)
-    let hi = min(max(range.upperBound, lo), instances.count)
-    guard lo < hi else { return [] }
-
-    var runs: [(kind: PrimitiveKind?, range: Range<Int>)] = []
-    var cursor = lo
-    while cursor < hi {
-      let start = cursor
-      let first = decodeKind(instances[cursor])
-      cursor += 1
-      while cursor < hi && decodeKind(instances[cursor]) == first {
-        cursor += 1
-      }
-      runs.append((kind: first, range: start..<cursor))
-    }
-    return runs
-  }
-
-  /// Plans either a single general uber draw or kind-pinned sub-runs for `range`.
-  package static func plan(
+  /// Emits contiguous, nonempty draws in paint order. A nil kind selects the general shader.
+  /// A single run always qualifies. Multiple runs must average at least eight instances each,
+  /// with a hard limit of 64. Count every kind change, even between two general shader runs.
+  package static func forEachDraw<E: Error>(
     instances: Span<GPUInstance>,
     range: Range<Int>,
     pinnedAvailable: Bool = true,
     isMainFrameTarget: Bool = true,
-    isLCDDualSource: Bool = false
-  ) -> SpanDrawPlan {
-    let lo = min(max(range.lowerBound, 0), instances.count)
-    let hi = min(max(range.upperBound, lo), instances.count)
-    let clamped = lo..<hi
-    guard !clamped.isEmpty else { return .singleUber(clamped) }
-    // External images deliberately occupy one draw each. Avoid allocating the run arrays
-    // for any singleton that cannot select a specialized pipeline.
-    if clamped.count == 1 {
-      guard let kind = decodeKind(instances[lo]), isPinnedKind(kind) else {
-        return .singleUber(clamped)
-      }
+    isLCDDualSource: Bool = false,
+    _ draw: (Range<Int>, PrimitiveKind?) throws(E) -> Void
+  ) throws(E) {
+    let bounds = range.clamped(to: instances.indices)
+    guard !bounds.isEmpty else { return }
+    guard pinnedAvailable && isMainFrameTarget && !isLCDDualSource else {
+      return try draw(bounds, nil)
     }
 
-    guard pinnedAvailable && isMainFrameTarget && !isLCDDualSource,
-      fewRuns(instances: instances, range: clamped)
-    else {
-      return .singleUber(clamped)
+    var previous = decodeKind(instances[bounds.lowerBound])
+    var pinned = pinnedKind(previous)
+    if bounds.count == 1 { return try draw(bounds, pinned) }
+
+    // A late change can force a single general draw. Save only pipeline boundaries until
+    // the entire span qualifies, so no draw needs to be undone or encoded twice.
+    var boundaries = InlineArray<64, (end: Int, kind: PrimitiveKind?)>(repeating: (0, nil))
+    let budget = min(boundaries.count, max(1, bounds.count / 8))
+    var runs = 1
+    var count = 0
+    for index in bounds.dropFirst() {
+      let kind = decodeKind(instances[index])
+      if kind == previous { continue }
+      guard runs < budget else { return try draw(bounds, nil) }
+      runs += 1
+      previous = kind
+
+      let next = pinnedKind(kind)
+      if next == pinned { continue }
+      boundaries[count] = (index, pinned)
+      count += 1
+      pinned = next
     }
 
-    let rawRuns = kindRuns(instances: instances, range: clamped)
-    var hasAnyPinned = false
-    var planned: [PinnedDrawRun] = []
-    planned.reserveCapacity(rawRuns.count)
-    for item in rawRuns {
-      if let kind = item.kind, isPinnedKind(kind) {
-        hasAnyPinned = true
-        planned.append(
-          PinnedDrawRun(
-            start: item.range.lowerBound, end: item.range.upperBound, pipeline: .pinned(kind)
-          )
-        )
-      } else if let last = planned.last, last.pipeline == .generalUber {
-        planned[planned.count - 1] = PinnedDrawRun(
-          start: last.start, end: item.range.upperBound, pipeline: .generalUber
-        )
-      } else {
-        planned.append(
-          PinnedDrawRun(
-            start: item.range.lowerBound, end: item.range.upperBound, pipeline: .generalUber
-          )
-        )
-      }
+    var start = bounds.lowerBound
+    for index in 0..<count {
+      let boundary = boundaries[index]
+      try draw(start..<boundary.end, boundary.kind)
+      start = boundary.end
     }
-    return hasAnyPinned ? .pinnedRuns(planned) : .singleUber(clamped)
+    try draw(start..<bounds.upperBound, pinned)
   }
 }

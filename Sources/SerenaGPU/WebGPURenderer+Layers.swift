@@ -232,13 +232,6 @@ extension WebGPURenderer {
       projectionSlice: projectionSlice
     )
     ephemeralBindGroups.append(bg)
-    let spanPlan = PinnedSpanPlanner.plan(
-      instances: frame.instances.span,
-      range: range,
-      pinnedAvailable: frame.pinnedEnabled && effectiveVariant == .windfoil,
-      isMainFrameTarget: isMainTarget,
-      isLCDDualSource: blendMode == .dualSourceLCD
-    )
     let instBufSize = UInt64(frame.instanceBuffer.size)
     withExtendedLifetime(context.libraryBox) {
       unsafe context.procs.renderPassEncoderSetBindGroup(
@@ -246,22 +239,17 @@ extension WebGPURenderer {
       unsafe context.procs.renderPassEncoderSetVertexBuffer(
         pass.opaque, 0, frame.instanceBuffer.buffer.opaque, 0, instBufSize)
     }
-    switch spanPlan {
-    case .singleUber(let fullRange):
+    let useCompact = useClassicRectShadowFastPath && isMainTarget && effectiveVariant == .classic
+    try PinnedSpanPlanner.forEachDraw(
+      instances: frame.instances.span, range: range,
+      pinnedAvailable: frame.pinnedEnabled && effectiveVariant == .windfoil,
+      isMainFrameTarget: isMainTarget, isLCDDualSource: blendMode == .dualSourceLCD
+    ) { draw, pinnedKind throws(SerenaGPUError) in
       let pipe = try pipelines.uberPipeline(
-        variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil,
-        classicRectShadowRun: (useClassicRectShadowFastPath && isMainTarget)
-          ? frame.instances.span.extracting(fullRange) : Span()
+        variant: effectiveVariant, blendMode: blendMode, pinnedKind: pinnedKind,
+        classicRectShadowRun: useCompact ? frame.instances.span.extracting(draw) : Span()
       )
-      issueInstancedDraw(pass: pass, pipeline: pipe, range: fullRange)
-    case .pinnedRuns(let runs):
-      for run in runs {
-        let pinnedKind: PrimitiveKind? =
-          if case .pinned(let k) = run.pipeline { k } else { nil }
-        let pipe = try pipelines.uberPipeline(
-          variant: effectiveVariant, blendMode: blendMode, pinnedKind: pinnedKind)
-        issueInstancedDraw(pass: pass, pipeline: pipe, range: run.range)
-      }
+      issueInstancedDraw(pass: pass, pipeline: pipe, range: draw)
     }
   }
 

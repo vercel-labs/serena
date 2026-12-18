@@ -31,6 +31,7 @@ package enum SerenaBenchmarks {
     var motionScene = makeSteadyMotionScene(nodeCount: nodeCount)
     var scroll = makeSteadyScrollPhysics()
     let external = ExternalTextureWorkload()
+    let pinned = PinnedSpanWorkload()
     var effects = EffectArenaWorkload(auxiliaryID: external.id)
     var instances = UniqueArray<GPUInstance>(capacity: nodeCount * 4)
     var time = 0.0
@@ -55,6 +56,7 @@ package enum SerenaBenchmarks {
         into: &instances
       )
       external.encode(scrollY: Float(scroll.offset.y), into: &instances)
+      checksum ^= pinned.encode()
       checksum ^= effects.encode(time: Float(time))
       checksum ^= foldInstances(instances.span)
     }
