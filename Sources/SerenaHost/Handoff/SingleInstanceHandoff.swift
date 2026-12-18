@@ -302,15 +302,13 @@ package enum SingleInstanceHandoff {
     }
   }
 
-  #if canImport(Darwin) || os(Linux)
+  #if !os(Windows)
     internal static func uidScopedTmpDirectory() -> String {
-      "/tmp/s-\(getuid())"
-    }
-
-    internal static func parentDirectory(of path: String) -> String {
-      guard let slash = path.lastIndex(of: "/") else { return "." }
-      if slash == path.startIndex { return "/" }
-      return String(path[..<slash])
+      #if canImport(Darwin) || os(Linux)
+        "/tmp/s-\(getuid())"
+      #else
+        "/tmp/s-0"
+      #endif
     }
 
     private static func resolveBaseDirectory(explicit: String?) -> String? {
@@ -337,6 +335,14 @@ package enum SingleInstanceHandoff {
         out.removeLast()
       }
       return out
+    }
+  #endif
+
+  #if canImport(Darwin) || os(Linux)
+    internal static func parentDirectory(of path: String) -> String {
+      guard let slash = path.lastIndex(of: "/") else { return "." }
+      if slash == path.startIndex { return "/" }
+      return String(path[..<slash])
     }
   #endif
 }
@@ -372,6 +378,10 @@ package final class SingleInstanceHandoffServer: Sendable {
 
     package func stop() { windowsCore.stop() }
   #else
+    internal init(socketPath: String) {
+      self.socketPath = socketPath
+    }
+
     package var isRunning: Bool { false }
     internal var hasOpenDescriptors: Bool { false }
     package func stop() {}

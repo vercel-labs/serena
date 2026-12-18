@@ -1,8 +1,11 @@
 public import Logging
 public import NIOCore
-public import NIOPosix
 private import SerenaCore
 public import ServiceLifecycle
+
+#if canImport(NIOPosix)
+  public import NIOPosix
+#endif
 
 /// Embedded `SwiftNIO` + `ServiceLifecycle` live JSON-RPC 2.0 inspector server supporting Unix
 /// Domain Sockets and loopback TCP with bounded line framing, structured cancellation, and
@@ -15,23 +18,41 @@ public final class InspectorServer: Service, Sendable {
   package let maxLineBytes: Int
 
   private let target: any InspectorTarget
-  private let eventLoopGroup: any EventLoopGroup
+  #if canImport(NIOPosix)
+    private let eventLoopGroup: any EventLoopGroup
+  #endif
   private let configuredLogger: Logger?
   internal let lifecycle = InspectorServerLifecycle()
 
-  public init(
-    transport: InspectorTransport,
-    target: any InspectorTarget,
-    eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
-    maxLineBytes: Int? = nil,
-    logger: Logger? = nil
-  ) {
-    self.transport = transport
-    self.target = target
-    self.eventLoopGroup = eventLoopGroup
-    self.maxLineBytes = max(maxLineBytes ?? Self.defaultMaxLineBytes, 1_024)
-    self.configuredLogger = logger
-  }
+  #if canImport(NIOPosix)
+    public init(
+      transport: InspectorTransport,
+      target: any InspectorTarget,
+      eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+      maxLineBytes: Int? = nil,
+      logger: Logger? = nil
+    ) {
+      self.transport = transport
+      self.target = target
+      self.eventLoopGroup = eventLoopGroup
+      self.maxLineBytes = max(maxLineBytes ?? Self.defaultMaxLineBytes, 1_024)
+      self.configuredLogger = logger
+    }
+  #else
+    public init(
+      transport: InspectorTransport,
+      target: any InspectorTarget,
+      eventLoopGroup: (any EventLoopGroup)? = nil,
+      maxLineBytes: Int? = nil,
+      logger: Logger? = nil
+    ) {
+      _ = eventLoopGroup
+      self.transport = transport
+      self.target = target
+      self.maxLineBytes = max(maxLineBytes ?? Self.defaultMaxLineBytes, 1_024)
+      self.configuredLogger = logger
+    }
+  #endif
 
   /// Current `InspectorServerMachine` lifecycle state.
   package var lifecycleState: InspectorServerMachine.State {
@@ -139,61 +160,66 @@ extension InspectorServer {
   private func bindServerChannel(
     attempt: Attempt
   ) async throws -> NIOAsyncChannel<AcceptedClient, Never> {
-    switch transport {
-    case .unixDomainSocket(let path):
-      try POSIXSocketSupport.removeStaleSocketIfSafe(at: path)
-    case .loopbackTCP(let host, _):
-      guard Self.isLoopbackHost(host) else {
-        throw InspectorServerError.nonLoopbackHostRejected(host: host)
+    if case .loopbackTCP(let host, _) = transport, !Self.isLoopbackHost(host) {
+      throw InspectorServerError.nonLoopbackHostRejected(host: host)
+    }
+
+    #if canImport(NIOPosix)
+      let lineCap = maxLineBytes
+      var bootstrap = ServerBootstrap(group: eventLoopGroup)
+        .serverChannelOption(.backlog, value: 128)
+        .childChannelOption(.maxMessagesPerRead, value: 16)
+
+      if case .loopbackTCP = transport {
+        bootstrap =
+          bootstrap
+          .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
+          .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
       }
-    }
 
-    let lineCap = maxLineBytes
-    var bootstrap = ServerBootstrap(group: eventLoopGroup)
-      .serverChannelOption(.backlog, value: 128)
-      .childChannelOption(.maxMessagesPerRead, value: 16)
-
-    if case .loopbackTCP = transport {
-      bootstrap =
-        bootstrap
-        .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
-        .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
-    }
-
-    let childInitializer: @Sendable (any Channel) -> EventLoopFuture<AcceptedClient> = {
-      [lifecycle] channel in
-      channel.eventLoop.makeCompletedFuture {
-        do {
-          try channel.pipeline.syncOperations.addHandler(
-            ByteToMessageHandler(LineFramingDecoder(maxLineBytes: lineCap))
-          )
-          try channel.pipeline.syncOperations.addHandler(MessageToByteHandler(LineFramingEncoder()))
-          let connection = try NIOAsyncChannel<String, Never>(wrappingChannelSynchronously: channel)
-          guard let id = lifecycle.register(channel, attempt: attempt) else {
-            throw CancellationError()
+      let childInitializer: @Sendable (any Channel) -> EventLoopFuture<AcceptedClient> = {
+        [lifecycle] channel in
+        channel.eventLoop.makeCompletedFuture {
+          do {
+            try channel.pipeline.syncOperations.addHandler(
+              ByteToMessageHandler(LineFramingDecoder(maxLineBytes: lineCap))
+            )
+            try channel.pipeline.syncOperations.addHandler(
+              MessageToByteHandler(LineFramingEncoder())
+            )
+            let connection = try NIOAsyncChannel<String, Never>(
+              wrappingChannelSynchronously: channel
+            )
+            guard let id = lifecycle.register(channel, attempt: attempt) else {
+              throw CancellationError()
+            }
+            return AcceptedClient(id: id, connection: connection)
+          } catch {
+            channel.close(promise: nil)
+            throw error
           }
-          return AcceptedClient(id: id, connection: connection)
-        } catch {
-          channel.close(promise: nil)
-          throw error
         }
       }
-    }
 
-    switch transport {
-    case .unixDomainSocket(let path):
-      return try await bootstrap.bind(
-        unixDomainSocketPath: path,
-        cleanupExistingSocketFile: false,
-        childChannelInitializer: childInitializer
-      )
-    case .loopbackTCP(let host, let port):
-      return try await bootstrap.bind(
-        host: Self.normalizeLoopbackHost(host),
-        port: port,
-        childChannelInitializer: childInitializer
-      )
-    }
+      switch transport {
+      case .unixDomainSocket(let path):
+        try POSIXSocketSupport.removeStaleSocketIfSafe(at: path)
+        return try await bootstrap.bind(
+          unixDomainSocketPath: path,
+          cleanupExistingSocketFile: false,
+          childChannelInitializer: childInitializer
+        )
+      case .loopbackTCP(let host, let port):
+        return try await bootstrap.bind(
+          host: Self.normalizeLoopbackHost(host),
+          port: port,
+          childChannelInitializer: childInitializer
+        )
+      }
+    #else
+      _ = attempt
+      throw InspectorTransportUnavailableError(operation: "InspectorServer.run")
+    #endif
   }
 
   private func serveUntilShutdown(

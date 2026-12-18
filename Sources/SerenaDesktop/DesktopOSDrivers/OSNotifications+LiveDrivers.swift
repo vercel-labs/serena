@@ -1,7 +1,10 @@
 private import SerenaCore
 package import SerenaHostSPI
-private import Subprocess
 private import Synchronization
+
+#if canImport(Subprocess)
+  private import Subprocess
+#endif
 
 #if os(macOS)
   internal import SerenaMacShell
@@ -84,26 +87,31 @@ package final class LinuxOSNotificationDriver: OSNotificationDriver, Sendable {
     guard !spec.id.isEmpty && !spec.title.isEmpty else {
       return .failed("Notification id and title must be non-empty")
     }
-    let args = Self.buildNotifySendArguments(spec, appName: appName)
-    do {
-      let result = try await Subprocess.run(
-        Executable.name("notify-send"),
-        arguments: Arguments(args),
-        output: .string(limit: 65_536),
-        error: .string(limit: 65_536)
-      )
-      guard result.terminationStatus.isSuccess else {
-        return .failed(result.standardError.trimmingASCIIWhitespace())
+    #if canImport(Subprocess)
+      let args = Self.buildNotifySendArguments(spec, appName: appName)
+      do {
+        let result = try await Subprocess.run(
+          Executable.name("notify-send"),
+          arguments: Arguments(args),
+          output: .string(limit: 65_536),
+          error: .string(limit: 65_536)
+        )
+        guard result.terminationStatus.isSuccess else {
+          return .failed(result.standardError.trimmingASCIIWhitespace())
+        }
+        recordActionResponse(
+          notificationID: spec.id,
+          actionID: result.standardOutput,
+          wake: wake
+        )
+        return .delivered
+      } catch {
+        return .unsupported
       }
-      recordActionResponse(
-        notificationID: spec.id,
-        actionID: result.standardOutput,
-        wake: wake
-      )
-      return .delivered
-    } catch {
+    #else
+      _ = wake
       return .unsupported
-    }
+    #endif
   }
 
   package func drainResponses() -> [OSNotificationResponse] {

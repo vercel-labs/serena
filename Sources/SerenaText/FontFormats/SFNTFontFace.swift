@@ -284,12 +284,12 @@ package final class SFNTFontFace: Sendable {
 
   package func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
     let gid = cmap.glyphID(for: scalar)
-    return Int(gid) < glyphCount ? gid : 0
+    guard let idx = Int(exactly: gid), idx < glyphCount else { return 0 }
+    return gid
   }
 
   package func advanceWidth(for glyphID: UInt32) -> Float {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx < advances.count else { return 0 }
+    guard let idx = Int(exactly: glyphID), idx < advances.count else { return 0 }
     var adv = Float(advances[idx])
     if hasActiveVariations, let variations {
       if let hvar = variations.hvar {
@@ -315,8 +315,7 @@ package final class SFNTFontFace: Sendable {
   }
 
   package func leftSideBearing(for glyphID: UInt32) -> Float {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx < leftSideBearings.count else { return 0 }
+    guard let idx = Int(exactly: glyphID), idx < leftSideBearings.count else { return 0 }
     return Float(leftSideBearings[idx])
   }
 
@@ -327,8 +326,7 @@ package final class SFNTFontFace: Sendable {
   }
 
   package func outline(for glyphID: UInt32) -> GlyphOutline? {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx < glyphCount else { return nil }
+    guard let idx = Int(exactly: glyphID), idx < glyphCount else { return nil }
     if let cff = cffTable {
       guard
         let contours = cff.decodeGlyph(

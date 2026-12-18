@@ -216,37 +216,41 @@ struct DesktopMainLoopLifecycleTests {
     #expect(opened.allSatisfy { $0.closeCount == 1 })
   }
 
-  @Test("Irrecoverable executor loss during a suspended SDK call terminates with a diagnostic")
-  func executorLossWhileSuspended() async throws {
-    let result = try await #require(
-      processExitsWith: .failure, observing: [\.standardErrorContent]
-    ) {
-      _ = Task.detached {
-        try await Task.sleep(for: .seconds(8))
-        fatalError("Missing executor-loss diagnostic")
-      }
-      _ = try await runOffCooperativePool(name: "test.mainloop.loss") {
-        let owner = FakeDesktopMainLoopOwner()
-        let loop = DesktopLifecycle<DesktopWindowStats>(
-          options: Self.options, controller: DesktopAppController(), windowFactory: nil,
-          accessKitDriverFactory: nil, nativeSession: false, mainLoop: owner)
-        return try MainThreadBridge.withSession(loop.commands, nativeSession: false) {
-          try loop.run {
-            try await MainThreadBridge.runAsync {
-              Task { @MainActor in
-                owner.forceModeUnavailableOnService.withLock { $0 = true }
-                owner.wakeSink.signal(.general)
+  #if !os(WASI)
+    @Test(
+      "Irrecoverable executor loss during a suspended SDK call terminates with a diagnostic"
+    )
+    func executorLossWhileSuspended() async throws {
+      let result = try await #require(
+        processExitsWith: .failure, observing: [\.standardErrorContent]
+      ) {
+        _ = Task.detached {
+          try await Task.sleep(for: .seconds(8))
+          fatalError("Missing executor-loss diagnostic")
+        }
+        _ = try await runOffCooperativePool(name: "test.mainloop.loss") {
+          let owner = FakeDesktopMainLoopOwner()
+          let loop = DesktopLifecycle<DesktopWindowStats>(
+            options: Self.options, controller: DesktopAppController(), windowFactory: nil,
+            accessKitDriverFactory: nil, nativeSession: false, mainLoop: owner)
+          return try MainThreadBridge.withSession(loop.commands, nativeSession: false) {
+            try loop.run {
+              try await MainThreadBridge.runAsync {
+                Task { @MainActor in
+                  owner.forceModeUnavailableOnService.withLock { $0 = true }
+                  owner.wakeSink.signal(.general)
+                }
+                try await Task.sleep(for: .seconds(12))
               }
-              try await Task.sleep(for: .seconds(12))
+              preconditionFailure("Executor resumed a suspended SDK call after loss")
             }
-            preconditionFailure("Executor resumed a suspended SDK call after loss")
           }
         }
       }
+      let diagnostic = String(decoding: result.standardErrorContent, as: UTF8.self)
+      #expect(diagnostic.contains(DesktopMainLoopPlatform.modeUnavailableMessage))
     }
-    let diagnostic = String(decoding: result.standardErrorContent, as: UTF8.self)
-    #expect(diagnostic.contains(DesktopMainLoopPlatform.modeUnavailableMessage))
-  }
+  #endif
 
   @Test("Native launches in tasks or on workers fail before a custom factory can run")
   func rejectsInvalidNativeEntry() async throws {

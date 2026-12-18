@@ -14,6 +14,8 @@ import Testing
   import Glibc
 #elseif canImport(Musl)
   import Musl
+#elseif canImport(WASILibc)
+  import WASILibc
 #endif
 
 private final class ConditionSignalContext: Sendable {
@@ -226,7 +228,19 @@ struct CorePrimitivesTests {
 
     // Background OS thread signals condition variable and wakes waiter without blocking the
     // cooperative thread pool on 4-vCPU CI hosts.
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    #if os(WASI)
+      lock.withLock {
+        ctx.ready.withLock { $0 = true }
+        lock.signal()
+        lock.broadcast()
+      }
+      let alreadyReady = lock.withLock {
+        lock.wait(timeoutMilliseconds: 15) {
+          !ctx.ready.withLock { $0 }
+        }
+      }
+      #expect(alreadyReady)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl)
       #expect(spawnDelayedSignalThread(ctx))
       let woken = lock.withLock {
         lock.wait(timeoutMilliseconds: 2_000) {
@@ -305,14 +319,17 @@ struct CorePrimitivesTests {
     #expect(throws: BoundedFileReadError.invalidPath) {
       try BoundedFileIO.readTail(at: file.path, maxBytes: -1)
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(WASILibc)
       #expect(throws: BoundedFileReadError.ioFailed(code: ENOTDIR)) {
         try BoundedFileIO.readAll(at: file.path + "/", maxBytes: 16)
       }
+      #expect(BoundedFileReadError.ioFailed(code: ENOTDIR).isMissingPath)
     #endif
 
     let link = dir.appendingPathComponent("link.bin")
-    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: file.path)
+    try FileManager.default.createSymbolicLink(
+      atPath: link.path, withDestinationPath: file.lastPathComponent
+    )
     #expect(try BoundedFileIO.readAll(at: link.path, maxBytes: 8) == payload)
     #expect(throws: BoundedFileReadError.notRegularFile) {
       try BoundedFileIO.readAll(at: link.path, maxBytes: 8, noFollow: true)
@@ -377,3 +394,28 @@ struct CorePrimitivesTests {
     #expect(result == nil)
   }
 }
+
+#if os(WASI)
+  extension CorePrimitivesTests {
+    @Test(
+      "File reads reject a host FIFO without a writer",
+      .enabled(if: SerenaConfiguration.environmentVariable("SERENA_WASI_TEST_FIFO") != nil)
+    )
+    func fileReadsRejectHostFIFO() throws {
+      let path = try #require(SerenaConfiguration.environmentVariable("SERENA_WASI_TEST_FIFO"))
+      #expect(throws: FileIOError.openFailed(path: path, errno: EINVAL)) {
+        try POSIXFileIO.readBytes(at: path)
+      }
+      #expect(throws: BoundedFileReadError.notRegularFile) {
+        try BoundedFileIO.readAll(at: path, maxBytes: 16)
+      }
+      #expect(throws: BoundedFileReadError.notRegularFile) {
+        try BoundedFileIO.readTail(at: path, maxBytes: 16, noFollow: true)
+      }
+      let result = CoreAtomicFileIO.loadRegularFileWithIdentity(
+        at: path, maxFileBytes: 16, lookupCached: { _ -> Bool? in nil }
+      )
+      #expect(result == nil)
+    }
+  }
+#endif

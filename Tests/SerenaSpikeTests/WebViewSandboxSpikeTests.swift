@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && canImport(NIOPosix)
   #if canImport(FoundationEssentials)
     import FoundationEssentials
   #else

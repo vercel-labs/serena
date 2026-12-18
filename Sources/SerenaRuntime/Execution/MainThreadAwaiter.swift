@@ -1,5 +1,8 @@
 private import SerenaCore
-private import Synchronization
+
+#if !os(WASI)
+  private import Synchronization
+#endif
 
 #if canImport(Darwin)
   private import Darwin
@@ -47,9 +50,13 @@ package enum MainThreadAwaiter {
   /// A synchronous wrapper can hide a Swift task from `noasync`. Never block a task's executor
   /// at a public launch boundary. Native windows also require the physical process initial thread.
   package static func canBlockForLaunch(nativeWindow: Bool) -> Bool {
-    if nativeWindow && !isPhysicalInitialThread { return false }
-    // Only test for presence. No task handle escapes the scoped borrow.
-    return unsafe withUnsafeCurrentTask { unsafe $0 == nil }
+    #if os(WASI)
+      return false
+    #else
+      if nativeWindow && !isPhysicalInitialThread { return false }
+      // Only test for presence. No task handle escapes the scoped borrow.
+      return unsafe withUnsafeCurrentTask { unsafe $0 == nil }
+    #endif
   }
 
   /// Runs `operation` on a detached background task and blocks the calling OS thread until it
@@ -58,22 +65,26 @@ package enum MainThreadAwaiter {
   package static func wait<T: Sendable>(
     _ operation: @escaping @Sendable () async -> T
   ) -> T {
-    let condition = OSConditionLock()
-    let result = Mutex<T?>(nil)
-    // The calling thread blocks, so the operation must not inherit its executor.
-    Task.detached(priority: .userInitiated) {
-      let value = await operation()
-      condition.withLock {
-        result.withLock { $0 = .some(value) }
-        condition.signal()
+    #if os(WASI)
+      preconditionFailure("MainThreadAwaiter.wait cannot block on single-threaded WASI")
+    #else
+      let condition = OSConditionLock()
+      let result = Mutex<T?>(nil)
+      // The calling thread blocks, so the operation must not inherit its executor.
+      Task.detached(priority: .userInitiated) {
+        let value = await operation()
+        condition.withLock {
+          result.withLock { $0 = .some(value) }
+          condition.signal()
+        }
       }
-    }
-    return condition.withLock {
-      while true {
-        if let value = result.withLock({ $0 }) { return value }
-        condition.wait()
+      return condition.withLock {
+        while true {
+          if let value = result.withLock({ $0 }) { return value }
+          condition.wait()
+        }
       }
-    }
+    #endif
   }
 
   /// Runs a throwing `operation` on a detached background task and blocks the calling OS thread

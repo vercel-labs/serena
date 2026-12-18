@@ -12,7 +12,7 @@ package import UnixSignals
 /// Cross-platform graceful shutdown signal defaults for `ServiceGroup`.
 package enum ToolingLifecycleSignals {
   package static var gracefulShutdown: [UnixSignal] {
-    #if os(Windows)
+    #if os(Windows) || os(WASI)
       []
     #else
       [.sigint, .sigterm]

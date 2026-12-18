@@ -1,15 +1,17 @@
 import SerenaCore
 import SerenaInspector
 import SerenaRender
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
 
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
+#if canImport(Subprocess)
+  import Subprocess
+  #if canImport(System)
+    import System
+  #else
+    import SystemPackage
+  #endif
 #endif
 
 private enum Phase44RegSupport {
@@ -94,7 +96,7 @@ struct ArchiveAndMacRegressionTests {
     let emptyGz = PureArchiveEncoder.encodeGzip([])
     #expect(emptyGz.count == 10 + 2 + 8 && Array(emptyGz[10..<12]) == [0x03, 0x00])
 
-    #if !os(Windows)
+    #if !os(Windows) && canImport(Subprocess)
       let root = try Phase44RegSupport.makeTempDir(prefix: "gz")
       defer { Phase44RegSupport.removeTree(root) }
       var big = [UInt8](repeating: 0, count: 140_000)

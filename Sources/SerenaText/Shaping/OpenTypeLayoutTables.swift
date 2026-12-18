@@ -51,17 +51,17 @@ enum OpenTypeBinary {
   }
 
   static func u16(_ r: SFNTReader, at offset: Int, end: Int) -> UInt16? {
-    guard offset >= 0 && offset + 2 <= end else { return nil }
+    guard offset >= 0 && end - offset >= 2 else { return nil }
     return try? r.readUInt16(at: offset)
   }
 
   static func i16(_ r: SFNTReader, at offset: Int, end: Int) -> Int16? {
-    guard offset >= 0 && offset + 2 <= end else { return nil }
+    guard offset >= 0 && end - offset >= 2 else { return nil }
     return try? r.readInt16(at: offset)
   }
 
   static func u32(_ r: SFNTReader, at offset: Int, end: Int) -> UInt32? {
-    guard offset >= 0 && offset + 4 <= end else { return nil }
+    guard offset >= 0 && end - offset >= 4 else { return nil }
     return try? r.readUInt32(at: offset)
   }
 

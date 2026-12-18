@@ -78,7 +78,11 @@ extension ColdStartArchiveTests {
     let files = try archiveFiles(initial)
     #expect(!files.isEmpty)
     for url in files {
-      try Data([0xDE, 0xAD, 0xBE, 0xEF]).write(to: url, options: .atomic)
+      #if os(WASI)
+        try Data([0xDE, 0xAD, 0xBE, 0xEF]).write(to: url)
+      #else
+        try Data([0xDE, 0xAD, 0xBE, 0xEF]).write(to: url, options: .atomic)
+      #endif
     }
 
     let recovered = try MetalContext(archiveDirectory: dir.path)

@@ -50,7 +50,13 @@ package final class DedicatedThreadExecutor: SerialExecutor, Sendable {
   /// Retained across shutdown. Lock-free once startup completes.
   package var workerThreadID: UInt64 { queue.workerThreadID }
 
-  package static func currentThreadNumericID() -> UInt64 { NativeWorker.currentThreadID }
+  package static func currentThreadNumericID() -> UInt64 {
+    #if os(WASI)
+      return 1
+    #else
+      return NativeWorker.currentThreadID
+    #endif
+  }
 
   /// The first caller claims the handle under the queue lock but joins outside it.
   /// A worker stopping itself must be free to return to its batch and drain pending jobs.

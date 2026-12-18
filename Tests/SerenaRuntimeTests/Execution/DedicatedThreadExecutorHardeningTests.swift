@@ -3,6 +3,12 @@ import Testing
 
 @testable import SerenaRuntime
 
+#if os(WASI)
+  private let isWASI = true
+#else
+  private let isWASI = false
+#endif
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -217,7 +223,7 @@ private actor SelfDropExecutorActor {
   }
 }
 
-@Suite("DedicatedThreadExecutor Hardening")
+@Suite("DedicatedThreadExecutor Hardening", .enabled(if: !isWASI))
 struct DedicatedThreadExecutorHardeningTests {
   init() { ensureTestGPUBackendRegistered() }
 

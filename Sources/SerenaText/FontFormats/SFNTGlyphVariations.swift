@@ -35,7 +35,9 @@ struct SFNTGVarTable: Sendable {
     let glyphCount = Int(glyphCountRaw)
     guard axisCount > 0 && axisCount <= 64,
       glyphCount > 0 && glyphCount == expectedGlyphCount,
-      sharedOffRaw <= 0x7FFF_FFFF && dataArrayOffRaw <= 0x7FFF_FFFF
+      let sharedOff = Int(exactly: sharedOffRaw),
+      let dataStart = Int(exactly: dataArrayOffRaw),
+      sharedOff <= table.length && dataStart <= table.length
     else {
       return nil
     }
@@ -43,12 +45,10 @@ struct SFNTGVarTable: Sendable {
     let entryStride = longOffsets ? 4 : 2
     let offsetBytes = (glyphCount + 1) * entryStride
     guard 20 + offsetBytes <= table.length else { return nil }
-    let dataStart = Int(dataArrayOffRaw)
-    guard dataStart <= table.length else { return nil }
 
     let sharedTuples = parseSharedTuples(
       r,
-      start: table.offset + Int(sharedOffRaw),
+      start: table.offset + sharedOff,
       end: table.end,
       axisCount: axisCount,
       count: sharedCount
@@ -89,7 +89,7 @@ struct SFNTGVarTable: Sendable {
     _ r: SFNTReader, start: Int, end: Int, axisCount: Int, count: Int
   ) -> [[Float]]? {
     let (needed, ov) = (count * axisCount).multipliedReportingOverflow(by: 2)
-    guard !ov && start >= 0 && start + needed <= end else { return nil }
+    guard !ov && start >= 0 && start <= end && needed <= end - start else { return nil }
     var tuples: [[Float]] = []
     tuples.reserveCapacity(count)
     var pos = start
@@ -244,8 +244,7 @@ extension SFNTGVarTable {
     normalizedCoords: [Float],
     onTuple: (Float, [Int]?, [Int16], [Int16]) -> Void
   ) -> Bool {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx + 1 < glyphOffsets.count else { return false }
+    guard let idx = Int(exactly: glyphID), idx < glyphOffsets.count - 1 else { return false }
     let gStart = glyphDataStart + glyphOffsets[idx]
     let gEnd = glyphDataStart + glyphOffsets[idx + 1]
     if gStart == gEnd { return false }

@@ -19,12 +19,19 @@ struct SFNTCPALTable: Sendable {
     let numRecords = Int(numRecordsRaw)
     let firstIdx = Int(firstIdxRaw)
     guard numPalettesRaw > 0 && numEntries > 0 && firstIdx + numEntries <= numRecords,
-      recordsOffRaw <= 0x7FFF_FFFF
+      let recordsOff = Int(exactly: recordsOffRaw),
+      recordsOff <= table.length
     else {
       return nil
     }
-    let recStart = table.offset + Int(recordsOffRaw) + firstIdx * 4
-    guard recStart + numEntries * 4 <= table.end else { return nil }
+    let firstBytes = firstIdx * 4
+    let entriesBytes = numEntries * 4
+    guard firstBytes <= table.length - recordsOff,
+      entriesBytes <= table.length - recordsOff - firstBytes
+    else {
+      return nil
+    }
+    let recStart = table.offset + recordsOff + firstBytes
     var entries: [RGBA8Pixel] = []
     entries.reserveCapacity(numEntries)
     for i in 0..<numEntries {
@@ -129,17 +136,18 @@ struct SFNTCOLRTable: Sendable {
       let baseOffRaw = try? span.readUInt32(at: 4),
       let layerOffRaw = try? span.readUInt32(at: 8),
       let numLayerRaw = try? span.readUInt16(at: 12),
-      baseOffRaw <= 0x7FFF_FFFF && layerOffRaw <= 0x7FFF_FFFF
+      let baseOff = Int(exactly: baseOffRaw),
+      let layerOff = Int(exactly: layerOffRaw)
     else {
       return ([], [])
     }
     let numBase = Int(numBaseRaw)
     let numLayer = Int(numLayerRaw)
-    let baseOff = Int(baseOffRaw)
-    let layerOff = Int(layerOffRaw)
+    let baseBytes = numBase * 6
+    let layerBytes = numLayer * 4
     guard numBase > 0 && numLayer > 0,
-      baseOff + numBase * 6 <= span.count,
-      layerOff + numLayer * 4 <= span.count
+      baseBytes <= span.count && baseOff <= span.count - baseBytes,
+      layerBytes <= span.count && layerOff <= span.count - layerBytes
     else {
       return ([], [])
     }
@@ -173,48 +181,47 @@ struct SFNTCOLRTable: Sendable {
     guard span.count >= 26,
       let baseListOffRaw = try? span.readUInt32(at: 14),
       let layerListOffRaw = try? span.readUInt32(at: 18),
-      baseListOffRaw <= 0x7FFF_FFFF && layerListOffRaw <= 0x7FFF_FFFF
+      let baseListOff = Int(exactly: baseListOffRaw),
+      let layerListOff = Int(exactly: layerListOffRaw)
     else {
       return ([], [])
     }
-    let baseListOff = Int(baseListOffRaw)
     var v1Bases: [BaseGlyphV1] = []
-    if baseListOff > 0 && baseListOff + 4 <= span.count,
+    if baseListOff > 0 && baseListOff <= span.count - 4,
       let countRaw = try? span.readUInt32(at: baseListOff), countRaw <= 65_536
     {
       let n = Int(countRaw)
-      if baseListOff + 4 + n * 6 <= span.count {
+      if n * 6 <= span.count - baseListOff - 4 {
         v1Bases.reserveCapacity(n)
         for i in 0..<n {
           let p = baseListOff + 4 + i * 6
           guard let gid = try? span.readUInt16(at: p),
-            let rel = try? span.readUInt32(at: p + 2),
-            rel <= 0x7FFF_FFFF
+            let relRaw = try? span.readUInt32(at: p + 2),
+            let rel = Int(exactly: relRaw)
           else {
             break
           }
-          let absOff = baseListOff + Int(rel)
-          if absOff < span.count {
-            v1Bases.append(BaseGlyphV1(glyphID: gid, paintOffset: absOff))
+          if rel < span.count - baseListOff {
+            v1Bases.append(BaseGlyphV1(glyphID: gid, paintOffset: baseListOff + rel))
           }
         }
       }
     }
-    let layerListOff = Int(layerListOffRaw)
     var v1Layers: [Int] = []
-    if layerListOff > 0 && layerListOff + 4 <= span.count,
+    if layerListOff > 0 && layerListOff <= span.count - 4,
       let countRaw = try? span.readUInt32(at: layerListOff), countRaw <= 131_072
     {
       let n = Int(countRaw)
-      if layerListOff + 4 + n * 4 <= span.count {
+      if n * 4 <= span.count - layerListOff - 4 {
         v1Layers.reserveCapacity(n)
         for i in 0..<n {
-          guard let rel = try? span.readUInt32(at: layerListOff + 4 + i * 4),
-            rel <= 0x7FFF_FFFF
+          guard let relRaw = try? span.readUInt32(at: layerListOff + 4 + i * 4),
+            let rel = Int(exactly: relRaw)
           else {
             break
           }
-          v1Layers.append(layerListOff + Int(rel))
+          let (absOff, ov) = layerListOff.addingReportingOverflow(rel)
+          v1Layers.append(ov ? span.count : absOff)
         }
       }
     }

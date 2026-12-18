@@ -460,7 +460,11 @@ struct AccessKitBridgeTests {
     #expect(loader.hasSymbol("accesskit_node_new") == false)
 
     let defaultProbe = AccessKitDynamicLoader.probe()
-    #expect(!defaultProbe.probedCandidates.isEmpty)
+    #if os(WASI)
+      #expect(defaultProbe.probedCandidates.isEmpty)
+    #else
+      #expect(!defaultProbe.probedCandidates.isEmpty)
+    #endif
   }
 
   @Test("AccessKitAdapter encodes minimal incremental updates, wire bytes, and delivery stats")

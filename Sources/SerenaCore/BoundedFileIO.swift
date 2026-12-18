@@ -10,6 +10,8 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif canImport(WASILibc)
+  private import WASILibc
 #elseif os(Windows)
   private import WinSDK
 #endif
@@ -26,6 +28,8 @@ package enum BoundedFileReadError: Error, Sendable, Equatable, CustomStringConve
   package var isMissingPath: Bool {
     if self == .notFound { return true }
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      return self == .ioFailed(code: ENOTDIR)
+    #elseif canImport(WASILibc)
       return self == .ioFailed(code: ENOTDIR)
     #else
       return false
@@ -110,6 +114,17 @@ package enum BoundedFileIO {
         throw .notRegularFile
       }
       return try readPOSIX(
+        fd: fd, fileSize: max(Int64(st.st_size), 0), maxBytes: maxBytes, tail: tail
+      )
+    #elseif canImport(WASILibc)
+      let fd = try openWASI(path: path, noFollow: noFollow)
+      defer { _ = close(fd) }
+      var st = stat()
+      guard unsafe fstat(fd, &st) == 0 else { throw .ioFailed(code: errno) }
+      guard (UInt32(st.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFREG) else {
+        throw .notRegularFile
+      }
+      return try readWASI(
         fd: fd, fileSize: max(Int64(st.st_size), 0), maxBytes: maxBytes, tail: tail
       )
     #else
@@ -240,6 +255,62 @@ package enum BoundedFileIO {
           }
         } catch {
           throw .ioFailed(code: (error as? Errno)?.rawValue ?? -1)
+        }
+      }
+    }
+
+  #elseif canImport(WASILibc)
+    internal static func openWASI(
+      path: String, noFollow: Bool
+    ) throws(BoundedFileReadError) -> Int32 {
+      var flags = O_RDONLY | O_NONBLOCK
+      if noFollow { flags |= O_NOFOLLOW }
+      if path.hasSuffix("/") { flags |= O_DIRECTORY }
+      while true {
+        // Some WASI hosts block opening a FIFO even with O_NONBLOCK. Screen the path
+        // before opening and keep the caller's fstat in case the path changes.
+        var info = stat()
+        let status = path.withCString { cPath in
+          if noFollow { return unsafe lstat(cPath, &info) }
+          return unsafe stat(cPath, &info)
+        }
+        if status == 0 {
+          guard (UInt32(info.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFREG) else {
+            throw .notRegularFile
+          }
+          let fd = path.withCString { unsafe open($0, flags) }
+          if fd >= 0 { return fd }
+        }
+        let code = errno
+        if code == EINTR { continue }
+        switch code {
+        case ENOENT: throw .notFound
+        case EISDIR, ENXIO, ELOOP: throw .notRegularFile
+        default: throw .ioFailed(code: code)
+        }
+      }
+    }
+
+    internal static func readWASI(
+      fd: Int32, fileSize: Int64, maxBytes: Int, tail: Bool
+    ) throws(BoundedFileReadError) -> (bytes: [UInt8], fileSize: Int64, truncated: Bool) {
+      let offset = try startOffset(fileSize: fileSize, maxBytes: maxBytes, tail: tail)
+      if offset > 0 {
+        let position = lseek(fd, off_t(offset), SEEK_SET)
+        guard position >= 0 else { throw .ioFailed(code: errno) }
+        guard position == off_t(offset) else { throw .ioFailed(code: -1) }
+      }
+      return try readChunks(fileSize: fileSize, maxBytes: maxBytes, tail: tail) {
+        scratch, count throws(BoundedFileReadError) in
+        while true {
+          let readCount = scratch.withUnsafeMutableBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return 0 }
+            return unsafe WASILibc.read(fd, base, count)
+          }
+          if readCount >= 0 { return readCount }
+          let code = errno
+          if code == EINTR { continue }
+          throw .ioFailed(code: code)
         }
       }
     }

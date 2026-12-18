@@ -221,7 +221,7 @@ struct DesktopLoopHooksTests {
     a11yDriver.close()
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+  #if !os(WASI) && (canImport(Darwin) || canImport(Glibc) || canImport(Musl))
     @Test("Service shutdown unblocks a cancelled ready callback before the native host closes")
     func callbackAwaitingServiceShutdown() async {
       await #expect(processExitsWith: .success) {

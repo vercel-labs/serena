@@ -96,12 +96,19 @@ struct CaretBlinkTests {
   func timer() async throws {
     let pipeline = scene()
     let (events, continuation) = AsyncStream<ContinuousClock.Instant>.makeStream()
-    let timeout = Task {
-      try? await Task.sleep(for: .seconds(10))
-      continuation.finish()
-    }
+    // On standalone WASI, Swift 6.4.4's single-threaded CooperativeExecutor wakes shorter
+    // Task.sleep timers behind an earlier longer deadline; omit the competing 10s guard so
+    // the 500ms caret timer ticks on schedule.
+    #if !os(WASI)
+      let timeout = Task {
+        try? await Task.sleep(for: .seconds(10))
+        continuation.finish()
+      }
+    #endif
     defer {
-      timeout.cancel()
+      #if !os(WASI)
+        timeout.cancel()
+      #endif
       pipeline.closeWindowResources()
     }
     pipeline.resetCaretBlink { continuation.yield(.now) }

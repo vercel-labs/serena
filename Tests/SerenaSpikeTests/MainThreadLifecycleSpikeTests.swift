@@ -40,17 +40,21 @@ private struct LifecycleSpikeApp: App {
 
 @Suite("Main-actor SDKs during live desktop transitions")
 struct MainThreadLifecycleSpikeTests {
-  @Test("SDL boots, serves MainActor & suspended bridge calls, handles cancel, then joins SDK work")
-  func lifecycle() async throws {
-    guard SDL3DynamicLoader().isAvailable else { return }
-    // SDL owns one process-wide driver. The watchdog also bounds any native wait regression.
-    try await #require(processExitsWith: .success) {
-      #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        _ = alarm(10)
-      #endif
-      try await Self.exercise()
+  #if !os(WASI)
+    @Test(
+      "SDL boots, serves MainActor & suspended bridge calls, handles cancel, then joins SDK work"
+    )
+    func lifecycle() async throws {
+      guard SDL3DynamicLoader().isAvailable else { return }
+      // SDL owns one process-wide driver. The watchdog also bounds any native wait regression.
+      try await #require(processExitsWith: .success) {
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+          _ = alarm(10)
+        #endif
+        try await Self.exercise()
+      }
     }
-  }
+  #endif
 
   private static func exercise() async throws {
     let steps = Mutex<[String]>([])

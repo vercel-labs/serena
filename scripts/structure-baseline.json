@@ -319,12 +319,6 @@
   "Tests/SerenaI18nTests/SerenaI18nTests.swift" : {
     "type SerenaI18nFormattersAndEnvTests / func relativeTimeAllTwelveLanguagesZeroEnglishLeakage ( )" : 80
   },
-  "Tests/SerenaInspectorTests/InspectorPerfMetricsTests.swift" : {
-    "type InspectorPerfMetricsTests" : 350
-  },
-  "Tests/SerenaInspectorTests/SerenaInspectorEdgeCaseTests.swift" : {
-    "type SerenaInspectorEdgeCaseTests" : 384
-  },
   "Tests/SerenaLayoutTests/LayoutMeasureCacheRingTests.swift" : {
     "type LayoutMeasureCacheRingTests / func nestedFlexCleanSiblingsHitMeasureCache ( )" : 88
   },

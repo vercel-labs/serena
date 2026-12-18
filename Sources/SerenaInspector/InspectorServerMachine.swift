@@ -25,6 +25,19 @@ public enum InspectorServerError: Error, Sendable, Equatable {
   case nonLoopbackHostRejected(host: String)
 }
 
+#if !canImport(NIOPosix)
+  /// Error thrown when POSIX socket transport is requested on a platform without `NIOPosix`.
+  internal struct InspectorTransportUnavailableError: Error, Sendable, Equatable,
+    CustomStringConvertible
+  {
+    let operation: String
+
+    var description: String {
+      "\(operation) requires NIOPosix socket transport, which is unavailable on this platform"
+    }
+  }
+#endif
+
 /// Deterministic `Attempt`-fenced lifecycle state machine governing `InspectorServer` startup,
 /// listening, graceful shutdown, and restartability.
 package enum InspectorServerMachine: StateMachine {

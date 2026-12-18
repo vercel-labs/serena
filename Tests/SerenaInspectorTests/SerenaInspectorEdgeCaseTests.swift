@@ -1,13 +1,16 @@
 import Logging
 import NIOCore
-import NIOPosix
 import SerenaCore
 import SerenaRuntime
 import SerenaUI
-import ServiceLifecycle
 import Testing
 
 @testable import SerenaInspector
+
+#if canImport(NIOPosix)
+  import NIOPosix
+  import ServiceLifecycle
+#endif
 
 #if canImport(Darwin)
   import Darwin
@@ -103,7 +106,7 @@ private enum EdgeCaseFS {
 @Suite("SerenaInspector Security, Lifecycle, & Protocol Edge Cases")
 struct SerenaInspectorEdgeCaseTests {
   init() { ensureTestGPUBackendRegistered() }
-  #if !os(Windows)
+  #if canImport(NIOPosix) && !os(Windows)
     @Test("UDS server rejects regular files and symlinks via lstat/S_IFSOCK and leaves them intact")
     func udsRejectsRegularFileAndSymlink() async throws {
       let regularPath = EdgeCaseFS.uniquePath("regular")
@@ -203,66 +206,70 @@ struct SerenaInspectorEdgeCaseTests {
       #expect(error == .stoppedBeforeBind)
     }
 
-    let liveServer = InspectorServer(
-      transport: .loopbackTCP(host: "127.0.0.1", port: 0),
-      target: HangingInspectorTarget(),
-      logger: Logger(label: "serena.test.clear-bound")
-    )
-    let group = ServiceGroup(services: [liveServer], logger: Logger(label: "serena.test.group"))
-    let groupTask = Task { try await group.run() }
-    _ = try await liveServer.waitUntilListening()
-    #expect(liveServer.boundAddress != nil)
-    #expect(liveServer.boundPort != nil)
+    #if canImport(NIOPosix)
+      let liveServer = InspectorServer(
+        transport: .loopbackTCP(host: "127.0.0.1", port: 0),
+        target: HangingInspectorTarget(),
+        logger: Logger(label: "serena.test.clear-bound")
+      )
+      let group = ServiceGroup(services: [liveServer], logger: Logger(label: "serena.test.group"))
+      let groupTask = Task { try await group.run() }
+      _ = try await liveServer.waitUntilListening()
+      #expect(liveServer.boundAddress != nil)
+      #expect(liveServer.boundPort != nil)
 
-    await group.triggerGracefulShutdown()
-    try await groupTask.value
-    #expect(liveServer.boundAddress == nil)
-    #expect(liveServer.boundPort == nil)
+      await group.triggerGracefulShutdown()
+      try await groupTask.value
+      #expect(liveServer.boundAddress == nil)
+      #expect(liveServer.boundPort == nil)
+    #endif
   }
 
-  @Test("InspectorClient handles server EOF, call cancellation, and CR/LF injection safely")
-  func clientDisconnectCancellationAndNewlineGuard() async throws {
-    let server = InspectorServer(
-      transport: .loopbackTCP(host: "127.0.0.1", port: 0),
-      target: HangingInspectorTarget(),
-      logger: Logger(label: "serena.test.client-edge")
-    )
-    let group = ServiceGroup(services: [server], logger: Logger(label: "serena.test.client-grp"))
-    let groupTask = Task { try await group.run() }
-    _ = try await server.waitUntilListening()
-    let port = try #require(server.boundPort)
-    let transport = InspectorTransport.loopbackTCP(host: "127.0.0.1", port: port)
+  #if canImport(NIOPosix)
+    @Test("InspectorClient handles server EOF, call cancellation, and CR/LF injection safely")
+    func clientDisconnectCancellationAndNewlineGuard() async throws {
+      let server = InspectorServer(
+        transport: .loopbackTCP(host: "127.0.0.1", port: 0),
+        target: HangingInspectorTarget(),
+        logger: Logger(label: "serena.test.client-edge")
+      )
+      let group = ServiceGroup(services: [server], logger: Logger(label: "serena.test.client-grp"))
+      let groupTask = Task { try await group.run() }
+      _ = try await server.waitUntilListening()
+      let port = try #require(server.boundPort)
+      let transport = InspectorTransport.loopbackTCP(host: "127.0.0.1", port: port)
 
-    let client = try await InspectorClient.connect(to: transport)
-    await #expect(throws: InspectorFramingError.embeddedNewline) {
-      _ = try await client.sendRawLine("{\"jsonrpc\":\"2.0\"}\n{\"jsonrpc\":\"2.0\"}")
-    }
-    await #expect(throws: InspectorFramingError.embeddedNewline) {
-      _ = try await client.sendRawLine("{\"jsonrpc\":\"2.0\"}\r")
-    }
+      let client = try await InspectorClient.connect(to: transport)
+      await #expect(throws: InspectorFramingError.embeddedNewline) {
+        _ = try await client.sendRawLine("{\"jsonrpc\":\"2.0\"}\n{\"jsonrpc\":\"2.0\"}")
+      }
+      await #expect(throws: InspectorFramingError.embeddedNewline) {
+        _ = try await client.sendRawLine("{\"jsonrpc\":\"2.0\"}\r")
+      }
 
-    let hangingCall = Task {
-      try await client.call(method: "hang")
-    }
-    try await Task.sleep(for: .milliseconds(30))
-    hangingCall.cancel()
-    await #expect(throws: CancellationError.self) {
-      _ = try await hangingCall.value
-    }
-    await client.close()
+      let hangingCall = Task {
+        try await client.call(method: "hang")
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      hangingCall.cancel()
+      await #expect(throws: CancellationError.self) {
+        _ = try await hangingCall.value
+      }
+      await client.close()
 
-    let eofClient = try await InspectorClient.connect(to: transport)
-    let okReply = try await eofClient.call(method: "ok")
-    #expect(okReply["ok"] == .bool(true))
+      let eofClient = try await InspectorClient.connect(to: transport)
+      let okReply = try await eofClient.call(method: "ok")
+      #expect(okReply["ok"] == .bool(true))
 
-    await group.triggerGracefulShutdown()
-    try await groupTask.value
+      await group.triggerGracefulShutdown()
+      try await groupTask.value
 
-    await #expect(throws: (any Error).self) {
-      _ = try await eofClient.call(method: "ok")
+      await #expect(throws: (any Error).self) {
+        _ = try await eofClient.call(method: "ok")
+      }
+      await eofClient.close()
     }
-    await eofClient.close()
-  }
+  #endif
 
   @Test("Client checks response ID before error and JSONRPCResponse rejects result+error together")
   func responseIDOrderAndMutualExclusivity() async throws {
@@ -276,50 +283,54 @@ struct SerenaInspectorEdgeCaseTests {
       #expect(error.code == JSONRPCError.invalidRequest)
     }
 
-    let rawServer = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-      .bind(host: "127.0.0.1", port: 0) { channel in
-        channel.eventLoop.makeCompletedFuture {
-          try channel.pipeline.syncOperations.addHandler(
-            ByteToMessageHandler(LineFramingDecoder(maxLineBytes: 4_096))
-          )
-          try channel.pipeline.syncOperations.addHandler(
-            MessageToByteHandler(LineFramingEncoder())
-          )
-          return try NIOAsyncChannel<String, String>(wrappingChannelSynchronously: channel)
+    #if canImport(NIOPosix)
+      let rawServer = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+        .bind(host: "127.0.0.1", port: 0) { channel in
+          channel.eventLoop.makeCompletedFuture {
+            try channel.pipeline.syncOperations.addHandler(
+              ByteToMessageHandler(LineFramingDecoder(maxLineBytes: 4_096))
+            )
+            try channel.pipeline.syncOperations.addHandler(
+              MessageToByteHandler(LineFramingEncoder())
+            )
+            return try NIOAsyncChannel<String, String>(wrappingChannelSynchronously: channel)
+          }
         }
-      }
-    let port = try #require(rawServer.channel.localAddress?.port)
+      let port = try #require(rawServer.channel.localAddress?.port)
 
-    let responderTask = Task {
-      try await rawServer.executeThenClose { inbound in
-        var iterator = inbound.makeAsyncIterator()
-        if let peer = try await iterator.next() {
-          try await peer.executeThenClose { peerIn, peerOut in
-            var lineIter = peerIn.makeAsyncIterator()
-            if (try await lineIter.next()) != nil {
-              let mismatchedError =
-                "{\"jsonrpc\":\"2.0\",\"id\":999,"
-                + "\"error\":{\"code\":-32603,\"message\":\"wrong id\"}}"
-              try await peerOut.write(mismatchedError)
+      let responderTask = Task {
+        try await rawServer.executeThenClose { inbound in
+          var iterator = inbound.makeAsyncIterator()
+          if let peer = try await iterator.next() {
+            try await peer.executeThenClose { peerIn, peerOut in
+              var lineIter = peerIn.makeAsyncIterator()
+              if (try await lineIter.next()) != nil {
+                let mismatchedError =
+                  "{\"jsonrpc\":\"2.0\",\"id\":999,"
+                  + "\"error\":{\"code\":-32603,\"message\":\"wrong id\"}}"
+                try await peerOut.write(mismatchedError)
+              }
             }
           }
         }
       }
-    }
 
-    let client = try await InspectorClient.connect(
-      to: .loopbackTCP(host: "127.0.0.1", port: port)
-    )
-    do {
-      _ = try await client.call(method: "inspector.ping")
-      Issue.record("Expected unexpectedResponseID before JSONRPCError")
-    } catch let error as InspectorClientError {
-      #expect(error == .unexpectedResponseID(expected: .int(1), received: .int(999)))
-    }
-    await client.close()
-    try await responderTask.value
+      let client = try await InspectorClient.connect(
+        to: .loopbackTCP(host: "127.0.0.1", port: port)
+      )
+      do {
+        _ = try await client.call(method: "inspector.ping")
+        Issue.record("Expected unexpectedResponseID before JSONRPCError")
+      } catch let error as InspectorClientError {
+        #expect(error == .unexpectedResponseID(expected: .int(1), received: .int(999)))
+      }
+      await client.close()
+      try await responderTask.value
+    #endif
   }
+}
 
+extension SerenaInspectorEdgeCaseTests {
   @Test("AppHostInspectorAdapter strict validation, -32601 precedence, and null motion params")
   func adapterStrictValidationAndPrecedence() async throws {
     let adapter = await makeEdgeAdapter()
@@ -429,47 +440,49 @@ struct SerenaInspectorEdgeCaseTests {
       try encoder.encode(data: "line1\rline2", out: &outBuf)
     }
 
-    let server = InspectorServer(
-      transport: .loopbackTCP(host: "127.0.0.1", port: 0),
-      target: HangingInspectorTarget(),
-      logger: Logger(label: "serena.test.trickle")
-    )
-    let group = ServiceGroup(services: [server], logger: Logger(label: "serena.test.trickle-grp"))
-    let groupTask = Task { try await group.run() }
-    _ = try await server.waitUntilListening()
-    let port = try #require(server.boundPort)
+    #if canImport(NIOPosix)
+      let server = InspectorServer(
+        transport: .loopbackTCP(host: "127.0.0.1", port: 0),
+        target: HangingInspectorTarget(),
+        logger: Logger(label: "serena.test.trickle")
+      )
+      let group = ServiceGroup(services: [server], logger: Logger(label: "serena.test.trickle-grp"))
+      let groupTask = Task { try await group.run() }
+      _ = try await server.waitUntilListening()
+      let port = try #require(server.boundPort)
 
-    let rawChannel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-      .connect(host: "127.0.0.1", port: port) { channel in
-        channel.eventLoop.makeCompletedFuture {
-          try channel.pipeline.syncOperations.addHandler(
-            ByteToMessageHandler(LineFramingDecoder(maxLineBytes: 4_096))
-          )
-          return try NIOAsyncChannel<String, ByteBuffer>(wrappingChannelSynchronously: channel)
+      let rawChannel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+        .connect(host: "127.0.0.1", port: port) { channel in
+          channel.eventLoop.makeCompletedFuture {
+            try channel.pipeline.syncOperations.addHandler(
+              ByteToMessageHandler(LineFramingDecoder(maxLineBytes: 4_096))
+            )
+            return try NIOAsyncChannel<String, ByteBuffer>(wrappingChannelSynchronously: channel)
+          }
         }
+
+      let firstReq = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ok\"}\r\n"
+      let secondReq = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ok\"}\n"
+      let replies: [String] = try await rawChannel.executeThenClose { inbound, outbound in
+        for byte in Array((firstReq + secondReq).utf8) {
+          var chunk = rawChannel.channel.allocator.buffer(capacity: 1)
+          chunk.writeInteger(byte)
+          try await outbound.write(chunk)
+        }
+        var received: [String] = []
+        var iter = inbound.makeAsyncIterator()
+        if let r1 = try await iter.next() { received.append(r1) }
+        if let r2 = try await iter.next() { received.append(r2) }
+        return received
       }
 
-    let firstReq = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ok\"}\r\n"
-    let secondReq = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ok\"}\n"
-    let replies: [String] = try await rawChannel.executeThenClose { inbound, outbound in
-      for byte in Array((firstReq + secondReq).utf8) {
-        var chunk = rawChannel.channel.allocator.buffer(capacity: 1)
-        chunk.writeInteger(byte)
-        try await outbound.write(chunk)
-      }
-      var received: [String] = []
-      var iter = inbound.makeAsyncIterator()
-      if let r1 = try await iter.next() { received.append(r1) }
-      if let r2 = try await iter.next() { received.append(r2) }
-      return received
-    }
+      #expect(replies.count == 2)
+      #expect(try JSONRPCResponse.parse(replies[0]).id == .int(1))
+      #expect(try JSONRPCResponse.parse(replies[1]).id == .int(2))
 
-    #expect(replies.count == 2)
-    #expect(try JSONRPCResponse.parse(replies[0]).id == .int(1))
-    #expect(try JSONRPCResponse.parse(replies[1]).id == .int(2))
-
-    await group.triggerGracefulShutdown()
-    try await groupTask.value
+      await group.triggerGracefulShutdown()
+      try await groupTask.value
+    #endif
   }
 
   @Test(

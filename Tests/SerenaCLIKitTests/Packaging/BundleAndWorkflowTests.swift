@@ -2,15 +2,17 @@ import ArgumentParser
 import Logging
 import SerenaCore
 import SerenaRender
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
 
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
+#if canImport(Subprocess)
+  import Subprocess
+  #if canImport(System)
+    import System
+  #else
+    import SystemPackage
+  #endif
 #endif
 
 private struct TestVersionRootCLI: ParsableCommand {
@@ -32,7 +34,7 @@ private struct TestVersionSub: ParsableCommand {
 struct BundleAndWorkflowTests {
   // MARK: - 1. Real End-to-End SwiftPM .resources Bundle.module Packaging
 
-  #if !os(Windows)
+  #if !os(Windows) && canImport(Subprocess)
     @Test("Real SwiftPM .copy(Assets/logo.png) Bundle.module loads inside relocated packaged app")
     func realSwiftPMBundleModuleLoadsInPackagedLayout() async throws {
       let root = try PackagingTestSupport.makeTempDir(prefix: "bundle-mod")

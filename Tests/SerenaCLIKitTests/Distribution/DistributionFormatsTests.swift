@@ -1,15 +1,17 @@
 import SerenaCore
 import SerenaInspector
 import SerenaRender
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
 
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
+#if canImport(Subprocess)
+  import Subprocess
+  #if canImport(System)
+    import System
+  #else
+    import SystemPackage
+  #endif
 #endif
 
 private enum Phase44Support {
@@ -21,27 +23,25 @@ private enum Phase44Support {
     return dir
   }
 
-  static func runTool(
-    _ name: String, args: [String], cwd: String? = nil
-  ) async throws -> String {
-    let res = try await Subprocess.run(
-      .name(name), arguments: Arguments(args), workingDirectory: cwd.map { FilePath($0) },
-      output: .string(limit: 16_384), error: .string(limit: 8_192)
-    )
-    #expect(res.terminationStatus.isSuccess, "\(name) failed: \(res.standardError)")
-    return res.standardOutput
-  }
+  #if canImport(Subprocess)
+    static func runTool(
+      _ name: String, args: [String], cwd: String? = nil
+    ) async throws -> String {
+      let res = try await Subprocess.run(
+        .name(name), arguments: Arguments(args), workingDirectory: cwd.map { FilePath($0) },
+        output: .string(limit: 16_384), error: .string(limit: 8_192)
+      )
+      #expect(res.terminationStatus.isSuccess, "\(name) failed: \(res.standardError)")
+      return res.standardOutput
+    }
+  #endif
 
-  static func removeTree(_ path: String) {
-    try? PackageFileSystem.removeItemIfExists(at: path)
-  }
+  static func removeTree(_ path: String) { try? PackageFileSystem.removeItemIfExists(at: path) }
 
-  static let sampleSVG = """
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-      <rect x="4" y="4" width="56" height="56" rx="12" fill="#1D4ED8"/>
-      <circle cx="32" cy="32" r="16" fill="#F8FAFC"/>
-    </svg>
-    """
+  static let sampleSVG =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">"
+    + "<rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" rx=\"12\" fill=\"#1D4ED8\"/>"
+    + "<circle cx=\"32\" cy=\"32\" r=\"16\" fill=\"#F8FAFC\"/></svg>"
 
   static func sampleManifest() -> SerenaAppManifest {
     SerenaAppManifest(
@@ -310,12 +310,12 @@ struct LinuxFormatTests {
     let debBytes = try POSIXFileIO.readBytes(at: result.artifactPath)
     #expect(Array(debBytes.prefix(8)) == PureArchiveEncoder.arMagic)
 
-    #if !os(Windows)
+    #if !os(Windows) && canImport(Subprocess)
       try await Self.verifyDebWithSystemTools(debPath: result.artifactPath, unpackDir: unpackDir)
     #endif
   }
 
-  #if !os(Windows)
+  #if !os(Windows) && canImport(Subprocess)
     private static func verifyDebWithSystemTools(debPath: String, unpackDir: String) async throws {
       let arList = try await Phase44Support.runTool("ar", args: ["t", debPath])
       let members = arList.split(separator: "\n").map { String($0).trimmingASCIIWhitespace() }

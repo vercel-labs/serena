@@ -97,24 +97,27 @@ struct SFNTItemVariationStore: Sendable, Equatable {
     }
     let dataCount = Int(dataCountRaw)
     guard dataCount <= maxDataSubtables,
-      offset + 8 + dataCount * 4 <= end,
-      regRel <= 0x7FFF_FFFF
+      8 + dataCount * 4 <= end - offset,
+      let regRelInt = Int(exactly: regRel),
+      regRelInt <= end - offset
     else {
       return nil
     }
-    let regOffset = offset + Int(regRel)
+    let regOffset = offset + regRelInt
     guard let regions = parseRegionList(r, offset: regOffset, end: end) else { return nil }
 
     var dataSets: [SFNTItemVariationData?] = []
     dataSets.reserveCapacity(dataCount)
     for i in 0..<dataCount {
-      guard let rel = try? r.readUInt32(at: offset + 8 + i * 4), rel <= 0x7FFF_FFFF else {
+      guard let rel = try? r.readUInt32(at: offset + 8 + i * 4),
+        let relInt = Int(exactly: rel), relInt <= end - offset
+      else {
         return nil
       }
-      if rel == 0 {
+      if relInt == 0 {
         dataSets.append(nil)
       } else {
-        let subOff = offset + Int(rel)
+        let subOff = offset + relInt
         dataSets.append(parseDataSubtable(r, offset: subOff, end: end))
       }
     }
@@ -136,7 +139,7 @@ struct SFNTItemVariationStore: Sendable, Equatable {
     let regionCount = Int(regionCountRaw)
     guard axisCount <= 64 && regionCount <= maxRegions else { return nil }
     let (bytesNeeded, ov) = (regionCount * axisCount).multipliedReportingOverflow(by: 6)
-    guard !ov && offset + 4 + bytesNeeded <= end else { return nil }
+    guard !ov && bytesNeeded <= end - (offset + 4) else { return nil }
 
     var regions: [SFNTVariationRegion] = []
     regions.reserveCapacity(regionCount)
@@ -178,7 +181,7 @@ struct SFNTItemVariationStore: Sendable, Equatable {
     guard itemCount <= maxItemsPerSubtable && wordCount <= regionIdxCount else { return nil }
 
     var pos = offset + 6
-    guard pos + regionIdxCount * 2 <= end else { return nil }
+    guard regionIdxCount * 2 <= end - pos else { return nil }
     var regionIndexes: [Int] = []
     regionIndexes.reserveCapacity(regionIdxCount)
     for _ in 0..<regionIdxCount {
@@ -192,7 +195,7 @@ struct SFNTItemVariationStore: Sendable, Equatable {
       ? (wordCount * 4 + (regionIdxCount - wordCount) * 2)
       : (wordCount * 2 + (regionIdxCount - wordCount))
     let (totalBytes, ov) = itemCount.multipliedReportingOverflow(by: rowBytes)
-    guard !ov && pos + totalBytes <= end else { return nil }
+    guard !ov && totalBytes <= end - pos else { return nil }
 
     var rows: [[Int32]] = []
     rows.reserveCapacity(itemCount)
@@ -235,7 +238,7 @@ struct SFNTDeltaSetIndexMap: Sendable, Equatable {
 
   func lookup(glyphID: UInt32) -> (outer: Int, inner: Int)? {
     guard !outerIndexes.isEmpty else { return nil }
-    let idx = min(Int(glyphID), outerIndexes.count - 1)
+    let idx = min(Int(clamping: glyphID), outerIndexes.count - 1)
     return (Int(outerIndexes[idx]), Int(innerIndexes[idx]))
   }
 
@@ -264,7 +267,7 @@ struct SFNTDeltaSetIndexMap: Sendable, Equatable {
     let innerBits = Int(entryFormat & 0x0F) + 1
     let entrySize = Int((entryFormat >> 4) & 0x03) + 1
     let (needed, ov) = mapCount.multipliedReportingOverflow(by: entrySize)
-    guard !ov && pos + needed <= end else { return nil }
+    guard !ov && needed <= end - pos else { return nil }
 
     let innerMask: UInt32 = (innerBits >= 32) ? 0xFFFF_FFFF : ((UInt32(1) << innerBits) - 1)
     var outers: [UInt16] = []
@@ -298,8 +301,9 @@ struct SFNTHVarTable: Sendable, Equatable {
       guard let (outer, inner) = map.lookup(glyphID: glyphID) else { return 0.0 }
       return store.delta(outerIndex: outer, innerIndex: inner, normalizedCoords: normalizedCoords)
     }
+    guard let inner = Int(exactly: glyphID) else { return 0.0 }
     return store.delta(
-      outerIndex: 0, innerIndex: Int(glyphID), normalizedCoords: normalizedCoords
+      outerIndex: 0, innerIndex: inner, normalizedCoords: normalizedCoords
     )
   }
 
@@ -308,18 +312,20 @@ struct SFNTHVarTable: Sendable, Equatable {
     guard let major = try? r.readUInt16(at: table.offset), major == 1,
       let storeRel = try? r.readUInt32(at: table.offset + 4),
       let advMapRel = try? r.readUInt32(at: table.offset + 8),
-      storeRel <= 0x7FFF_FFFF, advMapRel <= 0x7FFF_FFFF
+      let storeRelInt = Int(exactly: storeRel),
+      let advMapRelInt = Int(exactly: advMapRel),
+      storeRelInt <= table.length, advMapRelInt <= table.length
     else {
       return nil
     }
-    let storeOff = table.offset + Int(storeRel)
+    let storeOff = table.offset + storeRelInt
     guard let store = SFNTItemVariationStore.parse(r, offset: storeOff, end: table.end) else {
       return nil
     }
     let advMap: SFNTDeltaSetIndexMap? =
-      advMapRel == 0
+      advMapRelInt == 0
       ? nil
-      : SFNTDeltaSetIndexMap.parse(r, offset: table.offset + Int(advMapRel), end: table.end)
+      : SFNTDeltaSetIndexMap.parse(r, offset: table.offset + advMapRelInt, end: table.end)
     return SFNTHVarTable(store: store, advanceWidthMap: advMap)
   }
 }

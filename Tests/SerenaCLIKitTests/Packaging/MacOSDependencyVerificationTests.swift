@@ -1,13 +1,15 @@
 import SerenaCore
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
 
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
+#if canImport(Subprocess)
+  import Subprocess
+  #if canImport(System)
+    import System
+  #else
+    import SystemPackage
+  #endif
 #endif
 
 @Suite("macOS Packaged Dynamic Dependency Verification")

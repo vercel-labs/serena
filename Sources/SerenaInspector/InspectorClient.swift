@@ -1,7 +1,10 @@
 public import NIOCore
-public import NIOPosix
 private import SerenaCore
 private import Synchronization
+
+#if canImport(NIOPosix)
+  public import NIOPosix
+#endif
 
 /// Typed parse errors for loopback-only TCP endpoint strings (`PORT`, `127.0.0.1:PORT`,
 /// `localhost:PORT`, `[::1]:PORT`).
@@ -180,56 +183,72 @@ public final class InspectorClient: Sendable {
     beginClose()
   }
 
-  /// Connects to a running `InspectorServer` at `transport`.
-  public static func connect(
-    to transport: InspectorTransport,
-    eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
-    maxLineBytes: Int = InspectorServer.defaultMaxLineBytes
-  ) async throws -> InspectorClient {
-    try Task.checkCancellation()
-    let lineCap = max(maxLineBytes, 1_024)
-    var bootstrap = ClientBootstrap(group: eventLoopGroup)
-      .connectTimeout(.seconds(5))
-    if case .loopbackTCP = transport {
-      bootstrap = bootstrap.channelOption(.tcpOption(.tcp_nodelay), value: 1)
-    }
-
-    typealias ClientChannel = NIOAsyncChannel<String, String>
-    let initializer: @Sendable (any Channel) -> EventLoopFuture<ClientChannel> = { channel in
-      channel.eventLoop.makeCompletedFuture {
-        try channel.pipeline.syncOperations.addHandler(
-          ByteToMessageHandler(LineFramingDecoder(maxLineBytes: lineCap))
-        )
-        try channel.pipeline.syncOperations.addHandler(
-          MessageToByteHandler(LineFramingEncoder())
-        )
-        return try ClientChannel(wrappingChannelSynchronously: channel)
+  #if canImport(NIOPosix)
+    /// Connects to a running `InspectorServer` at `transport`.
+    public static func connect(
+      to transport: InspectorTransport,
+      eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
+      maxLineBytes: Int = InspectorServer.defaultMaxLineBytes
+    ) async throws -> InspectorClient {
+      try Task.checkCancellation()
+      let lineCap = max(maxLineBytes, 1_024)
+      var bootstrap = ClientBootstrap(group: eventLoopGroup)
+        .connectTimeout(.seconds(5))
+      if case .loopbackTCP = transport {
+        bootstrap = bootstrap.channelOption(.tcpOption(.tcp_nodelay), value: 1)
       }
-    }
 
-    let asyncChannel: ClientChannel
-    switch transport {
-    case .unixDomainSocket(let path):
-      asyncChannel = try await bootstrap.connect(
-        unixDomainSocketPath: path,
-        channelInitializer: initializer
-      )
-    case .loopbackTCP(let host, let port):
-      guard InspectorServer.isLoopbackHost(host) else {
+      typealias ClientChannel = NIOAsyncChannel<String, String>
+      let initializer: @Sendable (any Channel) -> EventLoopFuture<ClientChannel> = { channel in
+        channel.eventLoop.makeCompletedFuture {
+          try channel.pipeline.syncOperations.addHandler(
+            ByteToMessageHandler(LineFramingDecoder(maxLineBytes: lineCap))
+          )
+          try channel.pipeline.syncOperations.addHandler(
+            MessageToByteHandler(LineFramingEncoder())
+          )
+          return try ClientChannel(wrappingChannelSynchronously: channel)
+        }
+      }
+
+      let asyncChannel: ClientChannel
+      switch transport {
+      case .unixDomainSocket(let path):
+        asyncChannel = try await bootstrap.connect(
+          unixDomainSocketPath: path,
+          channelInitializer: initializer
+        )
+      case .loopbackTCP(let host, let port):
+        guard InspectorServer.isLoopbackHost(host) else {
+          throw InspectorServerError.nonLoopbackHostRejected(host: host)
+        }
+        asyncChannel = try await bootstrap.connect(
+          host: InspectorServer.normalizeLoopbackHost(host),
+          port: port,
+          channelInitializer: initializer
+        )
+      }
+      if Task.isCancelled {
+        try? await asyncChannel.executeThenClose { _, _ in }
+        throw CancellationError()
+      }
+      return InspectorClient(asyncChannel: asyncChannel)
+    }
+  #else
+    /// Connects to a running `InspectorServer` at `transport`.
+    public static func connect(
+      to transport: InspectorTransport,
+      eventLoopGroup: (any EventLoopGroup)? = nil,
+      maxLineBytes: Int = InspectorServer.defaultMaxLineBytes
+    ) async throws -> InspectorClient {
+      try Task.checkCancellation()
+      if case .loopbackTCP(let host, _) = transport, !InspectorServer.isLoopbackHost(host) {
         throw InspectorServerError.nonLoopbackHostRejected(host: host)
       }
-      asyncChannel = try await bootstrap.connect(
-        host: InspectorServer.normalizeLoopbackHost(host),
-        port: port,
-        channelInitializer: initializer
-      )
+      _ = (eventLoopGroup, maxLineBytes)
+      throw InspectorTransportUnavailableError(operation: "InspectorClient.connect")
     }
-    if Task.isCancelled {
-      try? await asyncChannel.executeThenClose { _, _ in }
-      throw CancellationError()
-    }
-    return InspectorClient(asyncChannel: asyncChannel)
-  }
+  #endif
 
   /// Sends a JSON-RPC 2.0 request for `method` and returns its decoded `result` payload.
   public func call(method: String, params: JSONValue? = nil) async throws -> JSONValue {

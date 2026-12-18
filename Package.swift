@@ -51,20 +51,27 @@ func libraries(_ names: [String], on platforms: Platform...) -> [LinkerSetting] 
   names.map { .linkedLibrary($0, .when(platforms: platforms)) }
 }
 
+let desktop: [Platform] = [.macOS, .linux, .windows]
 let argumentParser: Target.Dependency = .product(
   name: "ArgumentParser", package: "swift-argument-parser")
 let logging = Target.Dependency.product(name: "Logging", package: "swift-log")
 let configuration = Target.Dependency.product(name: "Configuration", package: "swift-configuration")
 let nioCore = Target.Dependency.product(name: "NIOCore", package: "swift-nio")
-let nioPosix = Target.Dependency.product(name: "NIOPosix", package: "swift-nio")
+let nioPosix = Target.Dependency.product(
+  name: "NIOPosix", package: "swift-nio",
+  condition: .when(platforms: desktop + [.iOS, .macCatalyst, .tvOS, .watchOS, .visionOS, .android]))
 let lifecycle: Target.Dependency = .product(
   name: "ServiceLifecycle", package: "swift-service-lifecycle")
 let unixSignals = Target.Dependency.product(name: "UnixSignals", package: "swift-service-lifecycle")
-let subprocess = Target.Dependency.product(name: "Subprocess", package: "swift-subprocess")
+let subprocess = Target.Dependency.product(
+  name: "Subprocess", package: "swift-subprocess", condition: .when(platforms: desktop))
 let systemPackage = Target.Dependency.product(name: "SystemPackage", package: "swift-system")
+let coreSystemPackage = Target.Dependency.product(
+  name: "SystemPackage", package: "swift-system",
+  condition: .when(platforms: desktop + [.iOS, .android]))
 
 func bundled(_ name: String, _ trait: String) -> Target.Dependency {
-  .target(name: name, condition: .when(platforms: [.macOS, .linux, .windows], traits: [trait]))
+  .target(name: name, condition: .when(platforms: desktop, traits: [trait]))
 }
 
 let platform = Context.environment["SERENA_ALL_PLATFORMS_DEPS"] == "1" ? "all" : host
@@ -142,7 +149,6 @@ let package = Package(
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.13.0"),
     .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.0", traits: []),
     .package(url: "https://github.com/apple/swift-system.git", from: "1.9.0"),
-    .package(url: "https://github.com/apple/swift-collections.git", from: "1.7.0"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
     // Environment and in-memory providers only. The JSON trait links full Foundation on Linux.
     .package(url: "https://github.com/apple/swift-configuration.git", from: "1.6.0", traits: []),
@@ -150,16 +156,7 @@ let package = Package(
   ],
   targets: [
     .target(name: "CSerenaAlloc"),
-    module(
-      "SerenaCore",
-      [
-        "CSerenaAlloc", .product(name: "DequeModule", package: "swift-collections"),
-        configuration, logging,
-        .product(
-          name: "SystemPackage", package: "swift-system",
-          condition: .when(platforms: [.macOS, .iOS, .linux, .windows, .android])
-        ),
-      ]),
+    module("SerenaCore", ["CSerenaAlloc", configuration, logging, coreSystemPackage]),
     module("SerenaLayout"),
     module("SerenaMotion", ["SerenaCore", "SerenaLayout"]),
 
@@ -193,12 +190,12 @@ let package = Package(
       dependencies: [
         "CWebGPU",
         .target(
-          name: "SerenaMetal", condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
-        ),
-        bundled("CSerenaWGPUBridge", "BundledWGPU"),
-        "SerenaCore", "SerenaRender", "SerenaRef",
+          name: "SerenaMetal",
+          condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])),
+        bundled("CSerenaWGPUBridge", "BundledWGPU"), "SerenaCore", "SerenaRender", "SerenaRef",
       ],
-      swiftSettings: coreSwiftSettings + (loadWGPU ? [.define("SERENA_HAS_BUNDLED_WGPU")] : [])
+      swiftSettings: coreSwiftSettings
+        + (loadWGPU ? [.define("SERENA_HAS_BUNDLED_WGPU", .when(platforms: desktop))] : [])
     ),
     .target(name: "CSerenaFonts", exclude: ["fonts"]),
     .target(

@@ -1,10 +1,12 @@
 private import SerenaCore
-private import Subprocess
 
-#if canImport(System)
-  private import System
-#else
-  private import SystemPackage
+#if canImport(Subprocess)
+  private import Subprocess
+  #if canImport(System)
+    private import System
+  #else
+    private import SystemPackage
+  #endif
 #endif
 
 /// Captured output returned by `PackageCommandRunner`.
@@ -22,7 +24,12 @@ internal enum PackageCommandRunner {
   internal static let defaultErrorLimit: Int = 1 * 1_024 * 1_024
 
   internal static func isAvailable(_ executableName: String) async -> Bool {
-    (try? await Executable.name(executableName).resolveExecutablePath(in: .inherit)) != nil
+    #if canImport(Subprocess)
+      (try? await Executable.name(executableName).resolveExecutablePath(in: .inherit)) != nil
+    #else
+      _ = executableName
+      return false
+    #endif
   }
 
   internal static func run(
@@ -63,72 +70,84 @@ internal enum PackageCommandRunner {
     outputLimit: Int = defaultOutputLimit,
     errorLimit: Int = defaultErrorLimit
   ) async throws(PackageError) -> PackageCommandOutput {
-    let resolved = try await Self.resolveExecutable(executableName)
-    let workDir = workingDirectory.map { FilePath($0) }
-    let commandLabel = ([executableName] + arguments).joined(separator: " ")
-    let environment = Self.buildEnvironment(overrides: environmentOverrides)
+    #if canImport(Subprocess)
+      let resolved = try await Self.resolveExecutable(executableName)
+      let workDir = workingDirectory.map { FilePath($0) }
+      let commandLabel = ([executableName] + arguments).joined(separator: " ")
+      let environment = Self.buildEnvironment(overrides: environmentOverrides)
 
-    do {
-      let result = try await Subprocess.run(
-        resolved,
-        arguments: Arguments(arguments),
-        environment: environment,
-        workingDirectory: workDir,
-        output: .string(limit: outputLimit),
-        error: .string(limit: errorLimit)
-      )
-      return PackageCommandOutput(
-        stdout: result.standardOutput,
-        stderr: result.standardError,
-        succeeded: result.terminationStatus.isSuccess,
-        statusDescription: result.terminationStatus.description
-      )
-    } catch let error as SubprocessError {
-      if error.code == .executableNotFound {
-        throw .toolNotFound(executableName)
+      do {
+        let result = try await Subprocess.run(
+          resolved,
+          arguments: Arguments(arguments),
+          environment: environment,
+          workingDirectory: workDir,
+          output: .string(limit: outputLimit),
+          error: .string(limit: errorLimit)
+        )
+        return PackageCommandOutput(
+          stdout: result.standardOutput,
+          stderr: result.standardError,
+          succeeded: result.terminationStatus.isSuccess,
+          statusDescription: result.terminationStatus.description
+        )
+      } catch let error as SubprocessError {
+        if error.code == .executableNotFound {
+          throw .toolNotFound(executableName)
+        }
+        throw .commandFailed(
+          command: commandLabel,
+          status: "launch-error",
+          stderr: error.description
+        )
+      } catch {
+        throw .commandFailed(
+          command: commandLabel,
+          status: "launch-error",
+          stderr: String(describing: error)
+        )
       }
+    #else
+      _ = (workingDirectory, environmentOverrides, outputLimit, errorLimit)
+      let commandLabel = ([executableName] + arguments).joined(separator: " ")
       throw .commandFailed(
         command: commandLabel,
-        status: "launch-error",
-        stderr: error.description
+        status: "unsupported",
+        stderr: "Subprocess is unavailable on this platform"
       )
-    } catch {
-      throw .commandFailed(
-        command: commandLabel,
-        status: "launch-error",
-        stderr: String(describing: error)
-      )
-    }
+    #endif
   }
 
-  private static func buildEnvironment(overrides: [String: String]) -> Environment {
-    guard !overrides.isEmpty else {
-      return .inherit
-    }
-    var mapped: [Environment.Key: String?] = [:]
-    mapped.reserveCapacity(overrides.count)
-    for (key, value) in overrides {
-      mapped[Environment.Key(stringLiteral: key)] = value
-    }
-    return Environment.inherit.updating(mapped)
-  }
-
-  private static func resolveExecutable(
-    _ executableName: String
-  ) async throws(PackageError) -> Executable {
-    let candidate = Executable.name(executableName)
-    do {
-      let resolvedPath = try await candidate.resolveExecutablePath(in: .inherit)
-      return .path(resolvedPath)
-    } catch {
-      if error.code == .executableNotFound {
-        throw .toolNotFound(executableName)
+  #if canImport(Subprocess)
+    private static func buildEnvironment(overrides: [String: String]) -> Environment {
+      guard !overrides.isEmpty else {
+        return .inherit
       }
-      throw .commandFailed(
-        command: executableName,
-        status: "resolve-error",
-        stderr: error.description
-      )
+      var mapped: [Environment.Key: String?] = [:]
+      mapped.reserveCapacity(overrides.count)
+      for (key, value) in overrides {
+        mapped[Environment.Key(stringLiteral: key)] = value
+      }
+      return Environment.inherit.updating(mapped)
     }
-  }
+
+    private static func resolveExecutable(
+      _ executableName: String
+    ) async throws(PackageError) -> Executable {
+      let candidate = Executable.name(executableName)
+      do {
+        let resolvedPath = try await candidate.resolveExecutablePath(in: .inherit)
+        return .path(resolvedPath)
+      } catch {
+        if error.code == .executableNotFound {
+          throw .toolNotFound(executableName)
+        }
+        throw .commandFailed(
+          command: executableName,
+          status: "resolve-error",
+          stderr: error.description
+        )
+      }
+    }
+  #endif
 }

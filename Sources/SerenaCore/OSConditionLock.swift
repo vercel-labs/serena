@@ -101,13 +101,17 @@ package final class OSConditionLock: @unchecked Sendable {
   /// Atomically releases the lock and sleeps until woken by `signal()` or `broadcast()`, then
   /// reacquires the lock before returning. Caller must hold the lock.
   package func wait() {
-    withExtendedLifetime(self) {
-      #if os(Windows)
-        _ = unsafe SleepConditionVariableSRW(cond, srwLock, WinSDK.INFINITE, 0)
-      #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-        _ = unsafe pthread_cond_wait(cond, mutex)
-      #endif
-    }
+    #if os(WASI)
+      preconditionFailure("OSConditionLock.wait() cannot block on single-threaded WASI")
+    #else
+      withExtendedLifetime(self) {
+        #if os(Windows)
+          _ = unsafe SleepConditionVariableSRW(cond, srwLock, WinSDK.INFINITE, 0)
+        #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+          _ = unsafe pthread_cond_wait(cond, mutex)
+        #endif
+      }
+    #endif
   }
 
   /// Repeatedly calls `wait()` while `predicate()` remains `true`. Caller must hold the lock.
@@ -159,6 +163,8 @@ package final class OSConditionLock: @unchecked Sendable {
           }
         }
         return true
+      #elseif os(WASI)
+        return false
       #else
         return !predicate()
       #endif

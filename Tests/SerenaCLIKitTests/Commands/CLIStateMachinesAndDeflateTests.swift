@@ -1,10 +1,13 @@
 import SerenaCore
 import SerenaFileWatching
 import SerenaRender
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
+
+#if canImport(Subprocess)
+  import Subprocess
+#endif
 
 @Suite("SerenaCLIKit State Machines & Real .deb DEFLATE Compression")
 struct CLIStateMachinesAndDeflateTests {
@@ -169,7 +172,7 @@ struct CLIStateMachinesAndDeflateTests {
     #expect(inflated == tar)
     #expect(inflatedAdler == adler)
 
-    #if !os(Windows)
+    #if !os(Windows) && canImport(Subprocess)
       let dir = PackageFileSystem.joinPath(
         POSIXFileIO.temporaryDirectory,
         "serena-d6-gzip-\(UInt64.random(in: 100_000...999_999))"

@@ -10,6 +10,8 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif canImport(WASILibc)
+  private import WASILibc
 #elseif os(Windows)
   private import WinSDK
 #endif
@@ -60,8 +62,59 @@ package enum CoreAtomicFileIO {
     #endif
   }
 
-  /// Atomically replaces `targetPath` with `tempPath` (applying `0o600` mode on POSIX when
-  /// `restrictPermissions` is `true`).
+  #if canImport(WASILibc)
+    /// Keep the temporary file on the destination's mount. Exclusive creation and rename
+    /// ensure that writing a linked destination never mutates the file it points to.
+    internal static func writeWASI(_ bytes: [UInt8], to path: String) throws(FileIOError) {
+      guard path.utf8.last != 0x2F else { throw .writeFailed(path: path, errno: EISDIR) }
+      let directory =
+        path.utf8.lastIndex(of: 0x2F).map {
+          String(decoding: path.utf8[...$0], as: UTF8.self)
+        } ?? ""
+      let temporary = directory + ".serena-" + UUID().uuidString
+      let fd = temporary.withCString { pointer in
+        let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW
+        var result: Int32
+        repeat {
+          result = unsafe WASILibc.open(pointer, flags, 0o600)
+        } while result < 0 && errno == EINTR
+        return result
+      }
+      guard fd >= 0 else { throw .writeFailed(path: path, errno: errno) }
+
+      let writeError = bytes.withUnsafeBytes { buffer -> Int32? in
+        guard let base = buffer.baseAddress else { return nil }
+        var offset = 0
+        while offset < buffer.count {
+          let count = min(buffer.count - offset, 64 * 1024)
+          let written = unsafe WASILibc.write(fd, base.advanced(by: offset), count)
+          if written < 0 {
+            if errno == EINTR { continue }
+            return errno
+          }
+          guard written > 0 else { return EIO }
+          offset += written
+        }
+        return nil
+      }
+      let closeError = close(fd) == 0 ? nil : errno
+      if let code = writeError ?? closeError ?? renameWASI(from: temporary, to: path) {
+        removeFileBestEffort(at: temporary)
+        throw .writeFailed(path: path, errno: code)
+      }
+    }
+
+    private static func renameWASI(from source: String, to target: String) -> Int32? {
+      source.withCString { src in
+        target.withCString { dst in
+          unsafe WASILibc.rename(src, dst) == 0 ? nil : errno
+        }
+      }
+    }
+  #endif
+
+  /// Atomically replaces `targetPath` with `tempPath` (applying `0o600` mode where chmod is
+  /// available when `restrictPermissions` is `true`).
   package static func atomicReplace(
     tempPath: String,
     targetPath: String,
@@ -79,6 +132,11 @@ package enum CoreAtomicFileIO {
       }
       if rc != 0 {
         return .failed(operation: "rename", reason: "errno \(errno)")
+      }
+      return .ok
+    #elseif canImport(WASILibc)
+      if let code = renameWASI(from: tempPath, to: targetPath) {
+        return .failed(operation: "rename", reason: "errno \(code)")
       }
       return .ok
     #elseif os(Windows)
@@ -116,6 +174,8 @@ package enum CoreAtomicFileIO {
           unsafe rename(src, dst)
         }
       }
+    #elseif canImport(WASILibc)
+      _ = renameWASI(from: sourcePath, to: destPath)
     #elseif os(Windows)
       _ = sourcePath.withCString(encodedAs: UTF16.self) { srcWide in
         destPath.withCString(encodedAs: UTF16.self) { dstWide in
@@ -132,6 +192,8 @@ package enum CoreAtomicFileIO {
   package static func removeFileBestEffort(at path: String) {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       _ = path.withCString { cPath in unsafe unlink(cPath) }
+    #elseif canImport(WASILibc)
+      _ = path.withCString { cPath in unsafe WASILibc.unlink(cPath) }
     #elseif os(Windows)
       _ = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe DeleteFileW(wide)
@@ -168,6 +230,23 @@ package enum CoreAtomicFileIO {
       else { return nil }
       let metaAfter = statRegularFD(fd.rawValue, maxFileBytes: maxFileBytes)
       return .read(bytes: read.bytes, metadata: metaBefore, afterMetadata: metaAfter)
+    #elseif canImport(WASILibc)
+      guard let fd = try? BoundedFileIO.openWASI(path: path, noFollow: false) else { return nil }
+      defer { _ = close(fd) }
+
+      guard let metaBefore = statRegularFD(fd, maxFileBytes: maxFileBytes) else {
+        return nil
+      }
+      if let hit = lookupCached(metaBefore) { return .cached(hit) }
+
+      onAfterInitialStat?()
+      guard
+        let read = try? BoundedFileIO.readWASI(
+          fd: fd, fileSize: Int64(metaBefore.fileSize), maxBytes: maxFileBytes, tail: false
+        ), !read.bytes.isEmpty
+      else { return nil }
+      let metaAfter = statRegularFD(fd, maxFileBytes: maxFileBytes)
+      return .read(bytes: read.bytes, metadata: metaBefore, afterMetadata: metaAfter)
     #else
       guard let metaBefore = statRegularPathFallback(path, maxFileBytes: maxFileBytes) else {
         return nil
@@ -182,7 +261,7 @@ package enum CoreAtomicFileIO {
     #endif
   }
 
-  #if !os(WASI) && canImport(SystemPackage) && !os(Windows)
+  #if (!os(WASI) && canImport(SystemPackage) && !os(Windows)) || canImport(WASILibc)
     private static func statRegularFD(_ fd: Int32, maxFileBytes: Int) -> CoreFileIdentity? {
       var st = stat()
       guard unsafe fstat(fd, &st) == 0 else { return nil }
@@ -209,17 +288,11 @@ package enum CoreAtomicFileIO {
       else {
         return nil
       }
-      let size: UInt64
-      if let n = attrs[.size] as? UInt64 {
-        size = n
-      } else if let n = attrs[.size] as? Int64, n > 0 {
-        size = UInt64(n)
-      } else if let n = attrs[.size] as? Int, n > 0 {
-        size = UInt64(n)
-      } else {
+      guard let rawSize = POSIXFileIO.extractInt64(attrs[.size]), rawSize > 0 else {
         return nil
       }
-      guard size > 0 && size <= UInt64(maxFileBytes) else { return nil }
+      let size = UInt64(rawSize)
+      guard size <= UInt64(maxFileBytes) else { return nil }
       let date = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
       let sec = Int64(date)
       let nsec = Int64((date - Double(sec)) * 1_000_000_000.0)

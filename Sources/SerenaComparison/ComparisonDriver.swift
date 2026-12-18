@@ -1,6 +1,5 @@
 private import ArgumentParser
 package import SerenaPerf
-private import Subprocess
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -8,10 +7,13 @@ private import Subprocess
   internal import Foundation
 #endif
 
-#if canImport(System)
-  private import System
-#else
-  private import SystemPackage
+#if canImport(Subprocess)
+  private import Subprocess
+  #if canImport(System)
+    private import System
+  #else
+    private import SystemPackage
+  #endif
 #endif
 
 extension BenchRunOptions {
@@ -38,24 +40,29 @@ extension BenchRunOptions {
 
   internal func comparison() async throws -> BenchmarkComparison {
     let commands = try validateComparison()
-    var arguments = ["--json"]
-    if let samples { arguments += ["--samples", String(samples)] }
-    if let warmup { arguments += ["--warmup", String(warmup)] }
-    if let filter { arguments += ["--filter", filter] }
-    return try await BenchmarkComparison.run(pairs: pairs ?? 12) { variant in
-      let name = variant == .base ? commands.base : commands.head
-      let isPath = name.contains("/") || name.contains("\\")
-      let executable: Executable = isPath ? .path(FilePath(name)) : .name(name)
-      let result = try await Subprocess.run(
-        executable, arguments: Arguments(arguments),
-        output: .bytes(limit: 8 * 1_024 * 1_024), error: .string(limit: 64 * 1_024)
-      )
-      guard result.terminationStatus.isSuccess else {
-        let detail = "\(result.terminationStatus) \(result.standardError)"
-        throw MeasurementError(description: "\(variant.rawValue) '\(name)' failed with \(detail)")
+    #if canImport(Subprocess)
+      var arguments = ["--json"]
+      if let samples { arguments += ["--samples", String(samples)] }
+      if let warmup { arguments += ["--warmup", String(warmup)] }
+      if let filter { arguments += ["--filter", filter] }
+      return try await BenchmarkComparison.run(pairs: pairs ?? 12) { variant in
+        let name = variant == .base ? commands.base : commands.head
+        let isPath = name.contains("/") || name.contains("\\")
+        let executable: Executable = isPath ? .path(FilePath(name)) : .name(name)
+        let result = try await Subprocess.run(
+          executable, arguments: Arguments(arguments),
+          output: .bytes(limit: 8 * 1_024 * 1_024), error: .string(limit: 64 * 1_024)
+        )
+        guard result.terminationStatus.isSuccess else {
+          let detail = "\(result.terminationStatus) \(result.standardError)"
+          throw MeasurementError(description: "\(variant.rawValue) '\(name)' failed with \(detail)")
+        }
+        return try Self.metrics(from: Data(result.standardOutput), command: name)
       }
-      return try Self.metrics(from: Data(result.standardOutput), command: name)
-    }
+    #else
+      _ = commands
+      throw MeasurementError(description: "Subprocess is unavailable on this platform")
+    #endif
   }
 
   /// Accept either the benchmark suite's p50Ms values or flat JSON costs from a custom probe.

@@ -1,4 +1,3 @@
-private import DequeModule
 private import Synchronization
 
 #if canImport(Dispatch)
@@ -13,7 +12,43 @@ package final class BlockingFileIO: Sendable {
   private typealias Permit = CheckedContinuation<Void, any Error>
   private struct State: Sendable {
     var available: Int
-    var pending: Deque<(id: ObjectIdentifier, permit: Permit)> = []
+    private var entries: [(id: ObjectIdentifier, permit: Permit)?] = []
+    private var head = 0
+
+    var pendingCount: Int { entries.count - head }
+    var pendingCapacity: Int { entries.capacity }
+
+    mutating func enqueue(_ id: ObjectIdentifier, _ permit: Permit) {
+      entries.append((id, permit))
+    }
+
+    mutating func popFirst() -> Permit? {
+      guard head < entries.count else { return nil }
+      let permit = entries[head]?.permit
+      entries[head] = nil
+      head += 1
+      compactIfNeeded()
+      return permit
+    }
+
+    mutating func remove(id: ObjectIdentifier) -> Permit? {
+      guard head < entries.count,
+        let index = entries[head...].firstIndex(where: { $0?.id == id })
+      else { return nil }
+      let permit = entries.remove(at: index)?.permit
+      compactIfNeeded()
+      return permit
+    }
+
+    private mutating func compactIfNeeded() {
+      if head == entries.count {
+        entries.removeAll(keepingCapacity: entries.capacity <= 64)
+        head = 0
+      } else if head >= 32 && head * 2 >= entries.count {
+        entries.removeFirst(head)
+        head = 0
+      }
+    }
   }
 
   #if canImport(Dispatch)
@@ -26,7 +61,9 @@ package final class BlockingFileIO: Sendable {
     state = Mutex(State(available: limit))
   }
 
-  internal var pendingCount: Int { state.withLock { $0.pending.count } }
+  internal var availableCount: Int { state.withLock { $0.available } }
+  internal var pendingCount: Int { state.withLock { $0.pendingCount } }
+  internal var pendingCapacity: Int { state.withLock { $0.pendingCapacity } }
 
   /// Cancellation withdraws a queued call or promptly discards a running call's result.
   /// A running syscall keeps its permit until it actually returns.
@@ -47,22 +84,35 @@ package final class BlockingFileIO: Sendable {
             return
           }
           queue.async { [self] in
-            defer { release() }
-            guard reply.waiter.withLock({ $0 != nil }) else { return }
-            reply.finish(Result(catching: work))
+            let result: Result<Value, any Error>? =
+              reply.waiter.withLock({ $0 != nil }) ? Result(catching: work) : nil
+            release()
+            if let result { reply.finish(result) }
           }
         }
       } onCancel: {
-        let pending = state.withLock { s -> Permit? in
-          guard let i = s.pending.firstIndex(where: { $0.id == id }) else { return nil }
-          return s.pending.remove(at: i).permit
-        }
-        pending?.resume(throwing: CancellationError())
+        cancelPending(id)
         reply.finish(.failure(CancellationError()))
       }
     #else
-      throw BoundedFileReadError.ioFailed(code: -1)
+      // Both handlers retain the token throughout admission, so its identity cannot be reused.
+      let token = WaiterToken()
+      return try await withTaskCancellationHandler {
+        try await acquire(ObjectIdentifier(token))
+        defer { release() }
+        try Task.checkCancellation()
+        await Task.yield()
+        try Task.checkCancellation()
+        return try work()
+      } onCancel: {
+        cancelPending(ObjectIdentifier(token))
+      }
     #endif
+  }
+
+  private func cancelPending(_ id: ObjectIdentifier) {
+    let pending = state.withLock { $0.remove(id: id) }
+    pending?.resume(throwing: CancellationError())
   }
 
   private func acquire(_ id: ObjectIdentifier) async throws {
@@ -73,7 +123,7 @@ package final class BlockingFileIO: Sendable {
           s.available -= 1
           return .success(())
         }
-        s.pending.append((id, permit))
+        s.enqueue(id, permit)
         return nil
       }
       if let result { permit.resume(with: result) }
@@ -82,19 +132,23 @@ package final class BlockingFileIO: Sendable {
 
   private func release() {
     let next = state.withLock { s -> Permit? in
-      if let next = s.pending.popFirst() { return next.permit }
+      if let next = s.popFirst() { return next }
       s.available += 1
       return nil
     }
     next?.resume()
   }
 
-  private final class Reply<Value: Sendable>: Sendable {
-    let waiter = Mutex<CheckedContinuation<Value, any Error>?>(nil)
+  #if canImport(Dispatch)
+    private final class Reply<Value: Sendable>: Sendable {
+      let waiter = Mutex<CheckedContinuation<Value, any Error>?>(nil)
 
-    func finish(_ result: Result<Value, any Error>) {
-      let continuation = waiter.withLock { $0.take() }
-      continuation?.resume(with: result)
+      func finish(_ result: Result<Value, any Error>) {
+        let continuation = waiter.withLock { $0.take() }
+        continuation?.resume(with: result)
+      }
     }
-  }
+  #else
+    private final class WaiterToken: Sendable {}
+  #endif
 }

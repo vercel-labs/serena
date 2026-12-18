@@ -4,6 +4,10 @@
   internal import Foundation
 #endif
 
+#if canImport(WASILibc)
+  private import WASILibc
+#endif
+
 /// Typed errors thrown by `POSIXFileIO` on file open, read, write, path, or UTF-8 decode failures.
 public enum FileIOError: Error, Sendable, Equatable, CustomStringConvertible {
   case invalidPath(path: String)
@@ -40,7 +44,7 @@ package struct POSIXFileStat: BitwiseCopyable, Sendable, Equatable {
   package let fileNumber: UInt64?
 }
 
-/// Cross-platform file I/O helpers backed by `FoundationEssentials.FileManager` and `Data`.
+/// Cross-platform file I/O helpers.
 package enum POSIXFileIO {
   /// Returns `true` when `path` is non-empty and free of embedded NUL bytes.
   package static func isValidPath(_ path: String) -> Bool {
@@ -49,15 +53,30 @@ package enum POSIXFileIO {
 
   /// Reads all bytes from the file at `path`.
   package static func readBytes(at path: String) throws(FileIOError) -> [UInt8] {
-    guard Self.isValidPath(path) else {
-      throw .invalidPath(path: path)
-    }
-    do {
-      let data = try Data(contentsOf: URL(fileURLWithPath: path))
-      return Array(data)
-    } catch {
-      throw .openFailed(path: path, errno: Self.errorCode(from: error))
-    }
+    #if canImport(WASILibc)
+      // The cooperative executor must reject FIFOs even when there is no caller-supplied cap.
+      do {
+        return try BoundedFileIO.readAll(at: path, maxBytes: .max)
+      } catch {
+        switch error {
+        case .invalidPath: throw .invalidPath(path: path)
+        case .notFound: throw .openFailed(path: path, errno: ENOENT)
+        case .notRegularFile: throw .openFailed(path: path, errno: EINVAL)
+        case .fileTooLarge: throw .readFailed(path: path, errno: EFBIG)
+        case .ioFailed(let code): throw .openFailed(path: path, errno: code)
+        }
+      }
+    #else
+      guard Self.isValidPath(path) else {
+        throw .invalidPath(path: path)
+      }
+      do {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        return Array(data)
+      } catch {
+        throw .openFailed(path: path, errno: Self.errorCode(from: error))
+      }
+    #endif
   }
 
   /// Reads and validates a UTF-8 text file at `path`.
@@ -69,19 +88,23 @@ package enum POSIXFileIO {
     return text
   }
 
-  /// Atomically writes `bytes` to `path`, creating or replacing the file.
+  /// Atomically creates or replaces the file at `path` with `bytes`.
   package static func writeBytes(_ bytes: [UInt8], to path: String) throws(FileIOError) {
     guard Self.isValidPath(path) else {
       throw .invalidPath(path: path)
     }
-    do {
-      try Data(bytes).write(to: URL(fileURLWithPath: path), options: .atomic)
-    } catch {
-      throw .writeFailed(path: path, errno: Self.errorCode(from: error))
-    }
+    #if canImport(WASILibc)
+      try CoreAtomicFileIO.writeWASI(bytes, to: path)
+    #else
+      do {
+        try Data(bytes).write(to: URL(fileURLWithPath: path), options: .atomic)
+      } catch {
+        throw .writeFailed(path: path, errno: Self.errorCode(from: error))
+      }
+    #endif
   }
 
-  /// Atomically writes UTF-8 `text` to `path`, creating or replacing the file.
+  /// Atomically creates or replaces the file at `path` with UTF-8 `text`.
   package static func writeUTF8(_ text: String, to path: String) throws(FileIOError) {
     try Self.writeBytes(Array(text.utf8), to: path)
   }

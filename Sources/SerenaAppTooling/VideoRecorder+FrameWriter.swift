@@ -1,4 +1,4 @@
-#if !os(Windows)
+#if !os(Windows) && !os(WASI) && canImport(Subprocess)
   private import SerenaCore
   internal import SerenaRender
   #if canImport(System)

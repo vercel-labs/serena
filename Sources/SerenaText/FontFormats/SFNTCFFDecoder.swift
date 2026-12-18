@@ -11,7 +11,7 @@ struct SFNTCFFIndex: Sendable {
   }
 
   func range(at index: Int) -> Range<Int>? {
-    guard index >= 0 && index + 1 < offsets.count else { return nil }
+    guard index >= 0 && index < offsets.count - 1 else { return nil }
     return offsets[index]..<offsets[index + 1]
   }
 
@@ -45,8 +45,10 @@ struct SFNTCFFIndex: Sendable {
     offsets.reserveCapacity(count + 1)
     var prev = 0
     for i in 0...count {
-      let rawOff = readOffset(bytes, at: cursor + i * offSize, size: offSize)
-      guard rawOff >= 1 else { throw SFNTError.invalidCFFData }
+      let rawOffU32 = readOffset(bytes, at: cursor + i * offSize, size: offSize)
+      guard let rawOff = Int(exactly: rawOffU32), rawOff >= 1 else {
+        throw SFNTError.invalidCFFData
+      }
       if i == 0 {
         guard rawOff == 1 else { throw SFNTError.invalidCFFData }
       } else {
@@ -61,10 +63,10 @@ struct SFNTCFFIndex: Sendable {
     return (SFNTCFFIndex(offsets: offsets), nextPos)
   }
 
-  private static func readOffset(_ bytes: Span<UInt8>, at pos: Int, size: Int) -> Int {
-    var value = 0
+  private static func readOffset(_ bytes: Span<UInt8>, at pos: Int, size: Int) -> UInt32 {
+    var value: UInt32 = 0
     for i in 0..<size {
-      value = (value << 8) | Int(bytes[pos + i])
+      value = (value << 8) | UInt32(bytes[pos + i])
     }
     return value
   }
@@ -79,8 +81,7 @@ enum SFNTCFFFDSelect: Sendable {
   func fdIndex(for glyphID: UInt32) -> Int? {
     switch self {
     case .format0(let fds):
-      let idx = Int(glyphID)
-      guard idx >= 0 && idx < fds.count else { return nil }
+      guard let idx = Int(exactly: glyphID), idx < fds.count else { return nil }
       return Int(fds[idx])
     case .format3(let ranges, let sentinel):
       guard glyphID < UInt32(sentinel) && !ranges.isEmpty else { return nil }
@@ -180,7 +181,9 @@ struct SFNTCFFTable: Sendable {
   let varStore: SFNTItemVariationStore?
 
   func decodeGlyph(glyphID: UInt32, normalizedCoords: [Float]) -> [[QuadraticSegment]]? {
-    guard let csRange = charStrings.range(at: Int(glyphID)) else { return nil }
+    guard let idx = Int(exactly: glyphID), let csRange = charStrings.range(at: idx) else {
+      return nil
+    }
     let priv = privateDict(for: glyphID)
     return SFNTCFFCharString.decode(
       tableBytes: tableBytes.span,

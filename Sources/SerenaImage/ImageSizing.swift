@@ -105,21 +105,21 @@ extension ImageDecoder {
 /// transparent edges. Only one output row needs partial sums, independent of the scale ratio.
 struct ImageRowReducer {
   private struct Sum {
-    // Largest possible accumulation is 255 * 255 * ImageDecoder.maxPixels.
-    var red = 0
-    var green = 0
-    var blue = 0
-    var alpha = 0
+    // Largest possible accumulation is 255 * 255 * ImageDecoder.maxPixels (exceeds 32-bit Int).
+    var red: UInt64 = 0
+    var green: UInt64 = 0
+    var blue: UInt64 = 0
+    var alpha: UInt64 = 0
 
-    mutating func add(_ bytes: [UInt8], at index: Int, weight: Int) {
-      let opacity = Int(bytes[index + 3]) * weight
-      red += Int(bytes[index]) * opacity
-      green += Int(bytes[index + 1]) * opacity
-      blue += Int(bytes[index + 2]) * opacity
+    mutating func add(_ bytes: [UInt8], at index: Int, weight: UInt64) {
+      let opacity = UInt64(bytes[index + 3]) * weight
+      red += UInt64(bytes[index]) * opacity
+      green += UInt64(bytes[index + 1]) * opacity
+      blue += UInt64(bytes[index + 2]) * opacity
       alpha += opacity
     }
 
-    func pixel(area: Int) -> RGBA8Pixel {
+    func pixel(area: UInt64) -> RGBA8Pixel {
       let opacity = (alpha + area / 2) / area
       guard opacity > 0 else { return .clear }
       let rounding = alpha / 2
@@ -158,8 +158,9 @@ struct ImageRowReducer {
         units -= weight
         remaining -= weight
         if remaining == 0 {
+          let area = UInt64(width) * UInt64(height)
           for x in 0..<output.width {
-            output.setPixel(x: x, y: outputRow, partial[x].pixel(area: width * height))
+            output.setPixel(x: x, y: outputRow, partial[x].pixel(area: area))
             partial[x] = Sum()
           }
           remaining = height
@@ -176,7 +177,7 @@ struct ImageRowReducer {
       var units = width
       while units > 0 {
         let overlap = min(units, available)
-        partial[x].add(bytes, at: index, weight: weight * overlap)
+        partial[x].add(bytes, at: index, weight: UInt64(weight) * UInt64(overlap))
         units -= overlap
         available -= overlap
         if available == 0 {

@@ -87,7 +87,7 @@ internal enum FinderLayout {
       (application, layout.applicationPosition), ("Applications", layout.applicationsPosition),
     ]
     for (name, point) in positions.sorted(by: { $0.0.lowercased() < $1.0.lowercased() }) {
-      let location = word(point[0]) + word(point[1]) + word(0xFFFF_FFFF) + word(0xFFFF_0000)
+      let location = word(point[0]) + word(point[1]) + word32(0xFFFF_FFFF) + word32(0xFFFF_0000)
       record(name, "Iloc", blob(location))
     }
     guard records.count <= 4096 - 8 else {
@@ -121,6 +121,10 @@ internal enum FinderLayout {
   }
 
   private static func word(_ value: Int) -> [UInt8] {
+    word32(UInt32(truncatingIfNeeded: value))
+  }
+
+  private static func word32(_ value: UInt32) -> [UInt8] {
     [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }
   }
 
@@ -150,18 +154,18 @@ internal enum FinderLayout {
       return [UInt8(prefix.count)] + prefix + Array(repeating: 0, count: length - 1 - prefix.count)
     }
     var bytes = word(0) + short(0) + short(2) + short(0)
-    bytes += pascal(volume, length: 28) + word(disk.creationTime)
-    bytes += Array("H+".utf8) + short(0) + word(parent.id)
-    bytes += pascal(filename, length: 64) + word(image.id) + word(image.creationTime)
-    bytes += word(0) + word(0) + word(0xFFFF_FFFF) + Array(repeating: 0, count: 16)
+    bytes += pascal(volume, length: 28) + word32(disk.creationTime)
+    bytes += Array("H+".utf8) + short(0) + word32(parent.id)
+    bytes += pascal(filename, length: 64) + word32(image.id) + word32(image.creationTime)
+    bytes += word(0) + word(0) + word32(0xFFFF_FFFF) + Array(repeating: 0, count: 16)
     func tag(_ number: Int, _ payload: [UInt8]) {
       bytes += short(number) + short(payload.count) + payload
       if !payload.count.isMultiple(of: 2) { bytes.append(0) }
     }
     tag(0, Array(folder.utf8))
-    tag(16, short(0) + word(disk.creationTime) + short(0))
-    tag(17, short(0) + word(image.creationTime) + short(0))
-    tag(1, word(parent.id))
+    tag(16, short(0) + word32(disk.creationTime) + short(0))
+    tag(17, short(0) + word32(image.creationTime) + short(0))
+    tag(1, word32(parent.id))
     tag(2, Array("\(volume):\(folder):\0\(filename)".utf8))
     tag(14, short(filename.utf16.count) + utf16(filename))
     tag(15, short(volume.utf16.count) + utf16(volume))
@@ -172,13 +176,15 @@ internal enum FinderLayout {
     return bytes
   }
 
-  private static func metadata(_ path: String) throws(PackageError) -> (id: Int, creationTime: Int)
-  {
+  private static func metadata(
+    _ path: String
+  ) throws(PackageError) -> (id: UInt32, creationTime: UInt32) {
     guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
       let id = POSIXFileIO.extractInt64(attrs[.systemFileNumber]),
       let date = attrs[.creationDate] as? Date
     else { throw .verificationFailed(reason: "Missing disk image metadata for '\(path)'") }
     // Mac epoch, 1904-01-01.
-    return (Int(id), Int(date.timeIntervalSince1970) + 2_082_844_800)
+    let macTime = Int64(date.timeIntervalSince1970) + 2_082_844_800
+    return (UInt32(truncatingIfNeeded: id), UInt32(truncatingIfNeeded: macTime))
   }
 }

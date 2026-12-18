@@ -41,10 +41,14 @@ enum EXIFOrientation: Int {
   static func png(_ bytes: [UInt8]) -> Self {
     var cursor = 8
     while bytes.count - cursor >= 12 {
-      let length =
-        Int(bytes[cursor]) << 24 | Int(bytes[cursor + 1]) << 16
-        | Int(bytes[cursor + 2]) << 8 | Int(bytes[cursor + 3])
-      guard length <= bytes.count - cursor - 12 else { break }
+      let rawLength =
+        (UInt32(bytes[cursor]) << 24)
+        | (UInt32(bytes[cursor + 1]) << 16)
+        | (UInt32(bytes[cursor + 2]) << 8)
+        | UInt32(bytes[cursor + 3])
+      guard let length = Int(exactly: rawLength), length <= bytes.count - cursor - 12 else {
+        break
+      }
       let type = bytes[(cursor + 4)..<(cursor + 8)]
       if type.elementsEqual("IEND".utf8) { break }
       if type.elementsEqual("eXIf".utf8) {
@@ -73,15 +77,16 @@ enum EXIFOrientation: Int {
       return little ? first | (second << 8) : (first << 8) | second
     }
 
-    func long(_ offset: Int) -> Int {
-      let first = short(offset)
-      let second = short(offset + 2)
+    func long(_ offset: Int) -> UInt32 {
+      let first = UInt32(short(offset))
+      let second = UInt32(short(offset + 2))
       return little ? first | (second << 16) : (first << 16) | second
     }
 
     guard short(2) == 42 else { return nil }
-    let directory = long(4)
-    guard directory >= 8, directory % 2 == 0, directory <= bytes.count - 2 else { return nil }
+    guard let directory = Int(exactly: long(4)),
+      directory >= 8, directory % 2 == 0, directory <= bytes.count - 2
+    else { return nil }
     let count = short(directory)
     let start = directory + 2
     guard count <= (bytes.count - start) / 12 else { return nil }

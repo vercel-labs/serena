@@ -1,20 +1,19 @@
-private import NIOCore
-private import NIOPosix
 private import SerenaInspector
-private import Synchronization
 
-#if !os(Windows)
+#if !os(Windows) && !os(WASI) && canImport(NIOPosix)
+  private import NIOCore
+  private import NIOPosix
+  private import Synchronization
   private import SystemPackage
-#endif
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
+  #if canImport(Darwin)
+    private import Darwin
+  #elseif canImport(Glibc)
+    private import Glibc
+  #elseif canImport(Musl)
+    private import Musl
+  #elseif canImport(Android)
+    private import Android
+  #endif
 #endif
 
 /// Amortized O(N) newline-delimited UTF-8 line framer delegating to
@@ -68,7 +67,9 @@ internal enum MCPStdioSession {
     maxLineBytes: Int = MCPStdioLineBuffer.defaultMaxLineBytes,
     handleLine: @Sendable (String) async -> String?
   ) async throws {
-    #if !os(Windows)
+    #if os(Windows)
+      try await Self.runWindows(maxLineBytes: maxLineBytes, handleLine: handleLine)
+    #elseif !os(WASI) && canImport(NIOPosix)
       try await Self.run(
         inputFD: STDIN_FILENO,
         outputFD: STDOUT_FILENO,
@@ -76,7 +77,8 @@ internal enum MCPStdioSession {
         handleLine: handleLine
       )
     #else
-      try await Self.runWindows(maxLineBytes: maxLineBytes, handleLine: handleLine)
+      _ = (maxLineBytes, handleLine)
+      throw PackageError.invalidConfiguration("MCP stdio transport is unavailable on this platform")
     #endif
   }
 
@@ -101,7 +103,7 @@ internal enum MCPStdioSession {
     }
   }
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI) && canImport(NIOPosix)
     /// NIO sets O_NONBLOCK on the shared open file description. Retain an independent
     /// reference for restoration, never the caller's potentially reused descriptor number.
     private final class Descriptor: Sendable {

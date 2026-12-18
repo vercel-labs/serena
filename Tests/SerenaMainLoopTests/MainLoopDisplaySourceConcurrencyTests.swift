@@ -4,6 +4,12 @@ import SerenaMainLoop
 import Synchronization
 import Testing
 
+#if os(WASI)
+  private let isWASI = true
+#else
+  private let isWASI = false
+#endif
+
 @Suite("MainLoopDisplaySourceRegistry Lifecycle & Concurrency")
 struct MainLoopDisplaySourceConcurrencyTests {
   @Test("Deallocating a registry with an active suspended source cancels and balances suspendCount")
@@ -108,7 +114,10 @@ struct MainLoopDisplaySourceConcurrencyTests {
     #expect(coordinator.peekReasons().isEmpty)
   }
 
-  @Test("Concurrent event, rearm, and retirement never suspend after cancel or unbalance count")
+  @Test(
+    "Concurrent event, rearm, and retirement never suspend after cancel or unbalance count",
+    .enabled(if: !isWASI)
+  )
   func concurrentEventRearmAndRetireStaySerialized() throws {
     let coordinator = MainLoopWakeCoordinator { block in block() }
     let factory = MockDisplayReadSourceFactory()

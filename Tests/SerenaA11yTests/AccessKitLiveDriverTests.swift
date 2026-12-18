@@ -27,7 +27,11 @@ struct AccessKitLiveDriverTests {
     #expect(driver.isClosed == false)
 
     let defaultDriver = AccessKitLiveDriver()
-    #expect(!defaultDriver.probedCandidates.isEmpty)
+    #if os(WASI)
+      #expect(defaultDriver.probedCandidates.isEmpty)
+    #else
+      #expect(!defaultDriver.probedCandidates.isEmpty)
+    #endif
     if !defaultDriver.symbols.isComplete {
       #expect(defaultDriver.isNativeDeliveryCapable == false)
     }

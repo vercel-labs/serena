@@ -377,7 +377,11 @@ struct DiffJSONAndWireEdgeCaseTests {
     let nulLoader = AccessKitDynamicLoader(candidatePaths: [nulPath])
     #expect(nulLoader.isAvailable == false)
     #expect(nulLoader.hasSymbol("accesskit_node_new\0evil") == false)
-    #expect(!AccessKitDynamicLoader().probeResult.probedCandidates.isEmpty)
+    #if os(WASI)
+      #expect(AccessKitDynamicLoader().probeResult.probedCandidates.isEmpty)
+    #else
+      #expect(!AccessKitDynamicLoader().probeResult.probedCandidates.isEmpty)
+    #endif
   }
 
   private func readUInt32LE(_ bytes: [UInt8], offset: Int) -> UInt32 {

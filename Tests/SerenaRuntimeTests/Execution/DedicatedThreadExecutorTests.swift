@@ -9,6 +9,12 @@ import SerenaText
 import Synchronization
 import Testing
 
+#if os(WASI)
+  private let isWASI = true
+#else
+  private let isWASI = false
+#endif
+
 private actor TestExecutorActor {
   nonisolated let executor: DedicatedThreadExecutor
   var count: Int = 0
@@ -256,7 +262,9 @@ struct DedicatedThreadExecutorTests {
   }
 
   @Test(
-    "DedicatedThreadExecutor handles concurrent enqueue, concurrent stop, post-stop & self-stop")
+    "DedicatedThreadExecutor handles concurrent enqueue, concurrent stop, post-stop & self-stop",
+    .enabled(if: !isWASI)
+  )
   func dedicatedThreadExecutorConcurrencyAndTeardown() async {
     let executor = DedicatedThreadExecutor(name: "serena.test.concurrent")
     let expectedTID = executor.workerThreadID

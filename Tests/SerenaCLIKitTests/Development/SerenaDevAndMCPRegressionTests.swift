@@ -83,7 +83,7 @@ enum RegressionFS {
     #endif
   }
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     static func openPath(_ path: String, flags: Int32, mode: mode_t = 0) throws -> Int32 {
       let fd = path.withCString { pointer in
         unsafe open(pointer, flags, mode)
@@ -155,9 +155,8 @@ enum RegressionFS {
 struct SerenaDevAndMCPRegressionTests {
   @Test("Scaffolder escapes paths/identities, emits @main ToolingApp, and rejects reserved names")
   func scaffolderEscapingReservedNamesAndExistingFile() throws {
-    let escaped = ProjectScaffolder.escapeSwiftStringLiteral(
-      "a\\b\"c\nd\re\tf\0g\u{2028}h\u{2029}\u{07}"
-    )
+    let input = "a\\b\"c\nd\re\tf\0g\u{2028}h\u{2029}\u{07}"
+    let escaped = ProjectScaffolder.escapeSwiftStringLiteral(input)
     #expect(escaped == "a\\\\b\\\"c\\nd\\re\\tf\\0g\\u{2028}h\\u{2029}\\u{7}")
     #expect(ProjectScaffolder.sanitizePackageIdentity("bad\"\\name\n") == "badname")
     #expect(ProjectScaffolder.sanitizePackageIdentity("\"\\") == "serena")
@@ -167,9 +166,8 @@ struct SerenaDevAndMCPRegressionTests {
 
     let quotedPath = "/tmp/my \"quoted\"\\serena\"dir"
     let appDir = "\(root)/CleanApp"
-    try ProjectScaffolder.scaffold(
-      InitOptions(name: "CleanApp", outputDirectory: appDir, serenaPath: quotedPath)
-    )
+    let options = InitOptions(name: "CleanApp", outputDirectory: appDir, serenaPath: quotedPath)
+    try ProjectScaffolder.scaffold(options)
     let manifest = try POSIXFileIO.readUTF8(at: "\(appDir)/Package.swift")
     #expect(manifest.contains(".package(path: \"/tmp/my \\\"quoted\\\"\\\\serena\\\"dir\")"))
     #expect(manifest.contains(".product(name: \"Serena\", package: \"serenadir\")"))
@@ -215,11 +213,25 @@ struct SerenaDevAndMCPRegressionTests {
       "CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9",
     ]
     for name in rejectedNames {
-      #expect(throws: PackageError.self) {
-        try InitOptions.validatePackageName(name)
-      }
+      #expect(throws: PackageError.self) { try InitOptions.validatePackageName(name) }
     }
   }
+
+  #if !canImport(Subprocess)
+    @Test("DevRunner allows dry runs and rejects launching before creating session state")
+    func devRunnerWithoutSubprocess() async throws {
+      let root = try RegressionFS.makeTempDir(prefix: "serena-reg-dev")
+      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+      var options = DevOptions(product: "Demo", packagePath: root, once: true, dryRun: true)
+      #expect(try await DevRunner.run(options) == 0)
+      options.dryRun = false
+      let error = PackageError.commandFailed(
+        command: "serena dev", status: "unsupported",
+        stderr: "Subprocess is unavailable on this platform")
+      await #expect(throws: error) { try await DevRunner.run(options) }
+      #expect(!PackageFileSystem.fileExists(at: "\(root)/.serena"))
+    }
+  #endif
 
   @Test("DevRunner keeps auto-detected tokens.json package-relative without double prefixing")
   func devRunnerRelativeTokensNoDoublePrefix() throws {
@@ -230,10 +242,7 @@ struct SerenaDevAndMCPRegressionTests {
     try ProjectScaffolder.scaffold(InitOptions(name: "DemoApp", outputDirectory: pkgDir))
 
     let options = DevOptions(
-      product: "DemoApp",
-      packagePath: pkgDir,
-      inspectorSocketPath: "\(root)/dev.sock"
-    )
+      product: "DemoApp", packagePath: pkgDir, inspectorSocketPath: "\(root)/dev.sock")
     let resolved = DevRunner.resolveTokensPath(for: options)
     #expect(resolved == "tokens.json")
 
@@ -308,9 +317,7 @@ struct SerenaDevAndMCPRegressionTests {
 
     // Invalid UTF-8 rejected strictly.
     var utf8Check = MCPStdioLineBuffer(maxLineBytes: 64)
-    #expect(throws: PackageError.self) {
-      _ = try utf8Check.append([0xFF, 0xFE, 0x0A])
-    }
+    #expect(throws: PackageError.self) { _ = try utf8Check.append([0xFF, 0xFE, 0x0A]) }
   }
 
   @Test("MCPServerBridge preserves string/null IDs and responds to ID-bearing notifications")
@@ -432,7 +439,7 @@ extension SerenaDevAndMCPRegressionTests {
     #expect(!delta.tokenFileChanged)
   }
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     @Test(
       "MCPStdioSession serves NIOPipeBootstrap round-trip, half-closure EOF, and cancellation",
       .timeLimit(.minutes(1)))

@@ -95,8 +95,10 @@ extension SFNTParser {
       let recOffset = table.offset + 4 + i * 8
       let platformID = try r.readUInt16(at: recOffset)
       let encodingID = try r.readUInt16(at: recOffset + 2)
-      let subOffset = Int(try r.readUInt32(at: recOffset + 4))
-      guard subOffset >= 0 && subOffset + 2 <= table.length else { continue }
+      let rawSubOffset = try r.readUInt32(at: recOffset + 4)
+      guard let subOffset = Int(exactly: rawSubOffset), subOffset <= table.length - 2 else {
+        continue
+      }
       let absOffset = table.offset + subOffset
       let format = try r.readUInt16(at: absOffset)
       let isUnicode = platformID == 0 || (platformID == 3 && (encodingID == 1 || encodingID == 10))
@@ -162,9 +164,12 @@ extension SFNTParser {
     tableEnd: Int
   ) throws(SFNTError) -> SFNTCmap {
     guard subtableOffset + 16 <= tableEnd else { throw SFNTError.unsupportedCmapFormat }
-    let numGroups = Int(try r.readUInt32(at: subtableOffset + 12))
+    let rawNumGroups = try r.readUInt32(at: subtableOffset + 12)
+    guard let numGroups = Int(exactly: rawNumGroups) else {
+      throw SFNTError.unsupportedCmapFormat
+    }
     let (needed, ov) = numGroups.multipliedReportingOverflow(by: 12)
-    guard !ov && subtableOffset + 16 + needed <= tableEnd else {
+    guard !ov && needed <= tableEnd - (subtableOffset + 16) else {
       throw SFNTError.unsupportedCmapFormat
     }
     var groups: [SFNTCmap.Format12Group] = []
@@ -197,7 +202,7 @@ extension SFNTParser {
       pos += 4
       isAppleFormat = false
     } else if version == 1 && table.length >= 8 {
-      nTables = Int(try r.readUInt32(at: pos + 4))
+      nTables = Int(clamping: try r.readUInt32(at: pos + 4))
       pos += 8
       isAppleFormat = true
     } else {
@@ -208,9 +213,14 @@ extension SFNTParser {
     for _ in 0..<nTables {
       let headerLen = isAppleFormat ? 8 : 6
       guard pos + headerLen <= table.end else { break }
-      let subLen =
-        isAppleFormat ? Int(try r.readUInt32(at: pos)) : Int(try r.readUInt16(at: pos + 2))
-      guard subLen >= headerLen && pos + subLen <= table.end else { break }
+      let subLen: Int
+      if isAppleFormat {
+        guard let len = Int(exactly: try r.readUInt32(at: pos)) else { break }
+        subLen = len
+      } else {
+        subLen = Int(try r.readUInt16(at: pos + 2))
+      }
+      guard subLen >= headerLen && subLen <= table.end - pos else { break }
       let coverage = try r.readUInt16(at: pos + 4)
       let format = isAppleFormat ? (coverage & 0x00FF) : (coverage >> 8)
       let horizontal = isAppleFormat ? ((coverage & 0x8000) == 0) : ((coverage & 0x0001) != 0)

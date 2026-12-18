@@ -69,24 +69,27 @@ struct SFNTSbixTable: Sendable {
     let span = rawBytes.span
     var strikes: [Strike] = []
     strikes.reserveCapacity(numStrikes)
+    let headerBytes = 4 + (glyphCount + 1) * 4
     for i in 0..<numStrikes {
-      guard let strikeRel = try? span.readUInt32(at: 8 + i * 4), strikeRel <= 0x7FFF_FFFF else {
+      guard let strikeRel = try? span.readUInt32(at: 8 + i * 4),
+        let sOff = Int(exactly: strikeRel),
+        headerBytes <= span.count && sOff <= span.count - headerBytes
+      else {
         continue
       }
-      let sOff = Int(strikeRel)
-      guard sOff + 4 + (glyphCount + 1) * 4 <= span.count else { continue }
       guard let ppem = try? span.readUInt16(at: sOff), ppem > 0 else { continue }
       var offsets: [Int] = []
       offsets.reserveCapacity(glyphCount + 1)
       var valid = true
       for g in 0...glyphCount {
-        guard let gOff = try? span.readUInt32(at: sOff + 4 + g * 4), gOff <= 0x7FFF_FFFF,
-          sOff + Int(gOff) <= span.count
+        guard let gOffRaw = try? span.readUInt32(at: sOff + 4 + g * 4),
+          let gOff = Int(exactly: gOffRaw),
+          gOff <= span.count - sOff
         else {
           valid = false
           break
         }
-        offsets.append(Int(gOff))
+        offsets.append(gOff)
       }
       if valid {
         strikes.append(Strike(ppem: ppem, offset: sOff, glyphOffsets: offsets))
@@ -121,9 +124,10 @@ struct SFNTSbixTable: Sendable {
     faceID: UInt64,
     depth: Int
   ) -> ColorGlyphBitmap? {
-    guard depth < Self.maxDupeDepth else { return nil }
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx + 1 < strike.glyphOffsets.count else { return nil }
+    guard depth < Self.maxDupeDepth,
+      let idx = Int(exactly: glyphID),
+      idx < strike.glyphOffsets.count - 1
+    else { return nil }
     let start = strike.offset + strike.glyphOffsets[idx]
     let end = strike.offset + strike.glyphOffsets[idx + 1]
     guard end - start >= 8 && end <= rawBytes.count else { return nil }
@@ -257,42 +261,34 @@ struct SFNTCBDTTable: Sendable {
   ) -> (range: Range<Int>, imageFormat: UInt16, sharedMetrics: GlyphMetrics?)? {
     let span = cblcBytes.span
     let arrStart = strike.indexSubTableArrayOffset
-    guard arrStart >= 0 && arrStart + strike.numberOfIndexSubTables * 8 <= span.count else {
+    let arrBytes = strike.numberOfIndexSubTables * 8
+    guard arrStart >= 0 && arrBytes <= span.count && arrStart <= span.count - arrBytes else {
       return nil
     }
     for i in 0..<strike.numberOfIndexSubTables {
       let rec = arrStart + i * 8
       guard let first = try? span.readUInt16(at: rec),
         let last = try? span.readUInt16(at: rec + 2),
-        let addOff = try? span.readUInt32(at: rec + 4),
-        addOff <= 0x7FFF_FFFF
-      else {
-        continue
-      }
+        let addOffRaw = try? span.readUInt32(at: rec + 4),
+        let addOff = Int(exactly: addOffRaw)
+      else { continue }
       guard gid >= first && gid <= last else { continue }
-      return readIndexSubtable(
-        span, offset: arrStart + Int(addOff), gid: gid, first: first, last: last
-      )
+      let (subOff, ov) = arrStart.addingReportingOverflow(addOff)
+      guard !ov else { continue }
+      return readIndexSubtable(span, offset: subOff, gid: gid, first: first, last: last)
     }
     return nil
   }
 
   private func readIndexSubtable(
-    _ span: Span<UInt8>,
-    offset: Int,
-    gid: UInt16,
-    first: UInt16,
-    last: UInt16
+    _ span: Span<UInt8>, offset: Int, gid: UInt16, first: UInt16, last: UInt16
   ) -> (range: Range<Int>, imageFormat: UInt16, sharedMetrics: GlyphMetrics?)? {
-    guard offset >= 0 && offset + 8 <= span.count,
+    guard offset >= 0 && span.count - offset >= 8,
       let indexFormat = try? span.readUInt16(at: offset),
       let imageFormat = try? span.readUInt16(at: offset + 2),
       let baseOffRaw = try? span.readUInt32(at: offset + 4),
-      baseOffRaw <= 0x7FFF_FFFF
-    else {
-      return nil
-    }
-    let baseOff = Int(baseOffRaw)
+      let baseOff = Int(exactly: baseOffRaw)
+    else { return nil }
     let body = offset + 8
     let relIdx = Int(gid - first)
     let count = Int(last - first) + 1
@@ -317,65 +313,72 @@ struct SFNTCBDTTable: Sendable {
     }
   }
 
+  private static func checkedRange(base: Int, startRel: Int, endRel: Int) -> Range<Int>? {
+    let (start, ov0) = base.addingReportingOverflow(startRel)
+    let (end, ov1) = base.addingReportingOverflow(endRel)
+    guard !ov0 && !ov1 else { return nil }
+    return start..<end
+  }
+
+  private static func scaledRange(base: Int, index: Int, size: Int) -> Range<Int>? {
+    let (offset, ov0) = index.multipliedReportingOverflow(by: size)
+    let (start, ov1) = base.addingReportingOverflow(offset)
+    let (end, ov2) = start.addingReportingOverflow(size)
+    guard !ov0 && !ov1 && !ov2 else { return nil }
+    return start..<end
+  }
+
   private func readFormat1(
     _ span: Span<UInt8>, body: Int, baseOff: Int, relIdx: Int, count: Int
   ) -> Range<Int>? {
-    guard body + (count + 1) * 4 <= span.count,
-      let s0 = try? span.readUInt32(at: body + relIdx * 4),
-      let s1 = try? span.readUInt32(at: body + (relIdx + 1) * 4),
-      s0 <= s1 && s1 <= 0x7FFF_FFFF
-    else {
-      return nil
-    }
-    return (baseOff + Int(s0))..<(baseOff + Int(s1))
+    guard (count + 1) * 4 <= span.count - body,
+      let s0Raw = try? span.readUInt32(at: body + relIdx * 4),
+      let s1Raw = try? span.readUInt32(at: body + (relIdx + 1) * 4),
+      s0Raw <= s1Raw,
+      let s0 = Int(exactly: s0Raw), let s1 = Int(exactly: s1Raw)
+    else { return nil }
+    return Self.checkedRange(base: baseOff, startRel: s0, endRel: s1)
   }
 
   private func readFormat2(
     _ span: Span<UInt8>, body: Int, baseOff: Int, relIdx: Int
   ) -> (Range<Int>, GlyphMetrics)? {
-    guard body + 12 <= span.count,
-      let imgSize = try? span.readUInt32(at: body), imgSize <= 0x7FFF_FFFF,
-      let metrics = readBigMetrics(span, at: body + 4)
-    else {
-      return nil
-    }
-    let start = baseOff + relIdx * Int(imgSize)
-    return (start..<(start + Int(imgSize)), metrics)
+    guard span.count - body >= 12,
+      let imgSizeRaw = try? span.readUInt32(at: body),
+      let imgSize = Int(exactly: imgSizeRaw),
+      let metrics = readBigMetrics(span, at: body + 4),
+      let range = Self.scaledRange(base: baseOff, index: relIdx, size: imgSize)
+    else { return nil }
+    return (range, metrics)
   }
 
   private func readFormat3(
     _ span: Span<UInt8>, body: Int, baseOff: Int, relIdx: Int, count: Int
   ) -> Range<Int>? {
-    guard body + (count + 1) * 2 <= span.count,
+    guard (count + 1) * 2 <= span.count - body,
       let s0 = try? span.readUInt16(at: body + relIdx * 2),
       let s1 = try? span.readUInt16(at: body + (relIdx + 1) * 2),
       s0 <= s1
-    else {
-      return nil
-    }
-    return (baseOff + Int(s0))..<(baseOff + Int(s1))
+    else { return nil }
+    return Self.checkedRange(base: baseOff, startRel: Int(s0), endRel: Int(s1))
   }
 
   private func readFormat4(
     _ span: Span<UInt8>, body: Int, baseOff: Int, gid: UInt16
   ) -> Range<Int>? {
-    guard body + 4 <= span.count,
+    guard span.count - body >= 4,
       let numRaw = try? span.readUInt32(at: body), numRaw <= 65_536
-    else {
-      return nil
-    }
+    else { return nil }
     let n = Int(numRaw)
-    guard body + 4 + (n + 1) * 4 <= span.count else { return nil }
+    guard (n + 1) * 4 <= span.count - body - 4 else { return nil }
     for k in 0..<n {
       guard let code = try? span.readUInt16(at: body + 4 + k * 4) else { return nil }
       if code == gid {
         guard let s0 = try? span.readUInt16(at: body + 4 + k * 4 + 2),
           let s1 = try? span.readUInt16(at: body + 4 + (k + 1) * 4 + 2),
           s0 <= s1
-        else {
-          return nil
-        }
-        return (baseOff + Int(s0))..<(baseOff + Int(s1))
+        else { return nil }
+        return Self.checkedRange(base: baseOff, startRel: Int(s0), endRel: Int(s1))
       }
     }
     return nil
@@ -384,15 +387,14 @@ struct SFNTCBDTTable: Sendable {
   private func readFormat5(
     _ span: Span<UInt8>, body: Int, baseOff: Int, gid: UInt16
   ) -> (Range<Int>, GlyphMetrics)? {
-    guard body + 16 <= span.count,
-      let imgSize = try? span.readUInt32(at: body), imgSize <= 0x7FFF_FFFF,
+    guard span.count - body >= 16,
+      let imgSizeRaw = try? span.readUInt32(at: body),
+      let imgSize = Int(exactly: imgSizeRaw),
       let metrics = readBigMetrics(span, at: body + 4),
       let numRaw = try? span.readUInt32(at: body + 12), numRaw <= 65_536
-    else {
-      return nil
-    }
+    else { return nil }
     let n = Int(numRaw)
-    guard body + 16 + n * 2 <= span.count else { return nil }
+    guard n * 2 <= span.count - body - 16 else { return nil }
     var lo = 0
     var hi = n
     while lo < hi {
@@ -400,11 +402,10 @@ struct SFNTCBDTTable: Sendable {
       guard let code = try? span.readUInt16(at: body + 16 + mid * 2) else { return nil }
       if code < gid { lo = mid + 1 } else { hi = mid }
     }
-    guard lo < n, let found = try? span.readUInt16(at: body + 16 + lo * 2), found == gid else {
-      return nil
-    }
-    let start = baseOff + lo * Int(imgSize)
-    return (start..<(start + Int(imgSize)), metrics)
+    guard lo < n, let found = try? span.readUInt16(at: body + 16 + lo * 2), found == gid,
+      let range = Self.scaledRange(base: baseOff, index: lo, size: imgSize)
+    else { return nil }
+    return (range, metrics)
   }
 
   private func readBigMetrics(_ span: Span<UInt8>, at pos: Int) -> GlyphMetrics? {
@@ -458,16 +459,14 @@ struct SFNTCBDTTable: Sendable {
     default:
       return nil
     }
-    guard let dataLenRaw = try? span.readUInt32(at: pos), dataLenRaw <= 0x7FFF_FFFF else {
-      return nil
-    }
+    guard let dataLenRaw = try? span.readUInt32(at: pos),
+      let dataLen = Int(exactly: dataLenRaw)
+    else { return nil }
     pos += 4
-    let dataEnd = pos + Int(dataLenRaw)
-    guard dataEnd <= range.upperBound else { return nil }
+    guard dataLen <= range.upperBound - pos else { return nil }
+    let dataEnd = pos + dataLen
     let pngBytes = Array(cbdtBytes[pos..<dataEnd])
-    guard let fb = try? PNGCodec.decode(pngBytes), fb.width > 0 && fb.height > 0 else {
-      return nil
-    }
+    guard let fb = try? PNGCodec.decode(pngBytes), fb.width > 0 && fb.height > 0 else { return nil }
     let scale = pixelSize / Float(max(Int(ppemY), 1))
     let dispW =
       (metrics.flatMap { $0.width > 0 ? Float($0.width) : nil } ?? Float(fb.width)) * scale

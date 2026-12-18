@@ -1,6 +1,9 @@
 private import SerenaCore
 public import SerenaHostSPI
-private import Subprocess
+
+#if canImport(Subprocess)
+  private import Subprocess
+#endif
 
 #if os(Windows)
   private import SerenaHost
@@ -60,28 +63,32 @@ package final class LinuxSecretStore: SecureCredentialStore, Sendable {
     guard secret.count <= Self.maxSecretBytes else {
       throw .platformFailure("Secret exceeds 1 MiB size cap")
     }
-    let args = Self.buildStoreArguments(service: service, account: account)
-    do {
-      let result = try await Subprocess.run(
-        Executable.name("secret-tool"),
-        arguments: Arguments(args),
-        input: .inputWriter,
-        output: .discarded,
-        error: .string(limit: 16_384)
-      ) { execution in
-        if !secret.isEmpty {
-          _ = try await execution.standardInputWriter.write(secret)
+    #if canImport(Subprocess)
+      let args = Self.buildStoreArguments(service: service, account: account)
+      do {
+        let result = try await Subprocess.run(
+          Executable.name("secret-tool"),
+          arguments: Arguments(args),
+          input: .inputWriter,
+          output: .discarded,
+          error: .string(limit: 16_384)
+        ) { execution in
+          if !secret.isEmpty {
+            _ = try await execution.standardInputWriter.write(secret)
+          }
+          try? await execution.standardInputWriter.finish()
         }
-        try? await execution.standardInputWriter.finish()
+        guard result.terminationStatus.isSuccess else {
+          throw CredentialStoreError.platformFailure(result.standardError.trimmingASCIIWhitespace())
+        }
+      } catch let err as CredentialStoreError {
+        throw err
+      } catch {
+        throw .unavailable("secret-tool unavailable: \(error)")
       }
-      guard result.terminationStatus.isSuccess else {
-        throw CredentialStoreError.platformFailure(result.standardError.trimmingASCIIWhitespace())
-      }
-    } catch let err as CredentialStoreError {
-      throw err
-    } catch {
-      throw .unavailable("secret-tool unavailable: \(error)")
-    }
+    #else
+      throw .unavailable("secret-tool unavailable on this platform")
+    #endif
   }
 
   package func getSecret(
@@ -91,21 +98,25 @@ package final class LinuxSecretStore: SecureCredentialStore, Sendable {
     guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
       throw .invalidIdentifier
     }
-    let args = Self.buildLookupArguments(service: service, account: account)
-    do {
-      let result = try await Subprocess.run(
-        Executable.name("secret-tool"),
-        arguments: Arguments(args),
-        output: .bytes(limit: Self.maxSecretBytes),
-        error: .string(limit: 16_384)
-      )
-      guard result.terminationStatus.isSuccess else {
-        return nil
+    #if canImport(Subprocess)
+      let args = Self.buildLookupArguments(service: service, account: account)
+      do {
+        let result = try await Subprocess.run(
+          Executable.name("secret-tool"),
+          arguments: Arguments(args),
+          output: .bytes(limit: Self.maxSecretBytes),
+          error: .string(limit: 16_384)
+        )
+        guard result.terminationStatus.isSuccess else {
+          return nil
+        }
+        return Array(result.standardOutput)
+      } catch {
+        throw .unavailable("secret-tool unavailable: \(error)")
       }
-      return Array(result.standardOutput)
-    } catch {
-      throw .unavailable("secret-tool unavailable: \(error)")
-    }
+    #else
+      throw .unavailable("secret-tool unavailable on this platform")
+    #endif
   }
 
   package func deleteSecret(
@@ -115,21 +126,25 @@ package final class LinuxSecretStore: SecureCredentialStore, Sendable {
     guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
       throw .invalidIdentifier
     }
-    let args = Self.buildClearArguments(service: service, account: account)
-    do {
-      let result = try await Subprocess.run(
-        Executable.name("secret-tool"),
-        arguments: Arguments(args),
-        output: .discarded,
-        error: .string(limit: 16_384)
-      )
-      guard result.terminationStatus.isSuccess else {
-        throw CredentialStoreError.platformFailure(result.standardError.trimmingASCIIWhitespace())
+    #if canImport(Subprocess)
+      let args = Self.buildClearArguments(service: service, account: account)
+      do {
+        let result = try await Subprocess.run(
+          Executable.name("secret-tool"),
+          arguments: Arguments(args),
+          output: .discarded,
+          error: .string(limit: 16_384)
+        )
+        guard result.terminationStatus.isSuccess else {
+          throw CredentialStoreError.platformFailure(result.standardError.trimmingASCIIWhitespace())
+        }
+      } catch let err as CredentialStoreError {
+        throw err
+      } catch {
+        throw .unavailable("secret-tool unavailable: \(error)")
       }
-    } catch let err as CredentialStoreError {
-      throw err
-    } catch {
-      throw .unavailable("secret-tool unavailable: \(error)")
-    }
+    #else
+      throw .unavailable("secret-tool unavailable on this platform")
+    #endif
   }
 }

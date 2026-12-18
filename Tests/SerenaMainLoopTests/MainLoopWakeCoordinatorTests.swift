@@ -4,6 +4,12 @@ import SerenaMainLoop
 import Synchronization
 import Testing
 
+#if os(WASI)
+  private let isWASI = true
+#else
+  private let isWASI = false
+#endif
+
 private final class FakeWakeScheduler: Sendable {
   private let blocks = Mutex<[@Sendable () -> Void]>([])
 
@@ -262,7 +268,10 @@ struct MainLoopWakeCoordinatorTests {
     #expect(coordinator.consumeReasons() == [.command, .synthetic])
   }
 
-  @Test("Concurrent producer threads never miss a wake across epoch capture and block delivery")
+  @Test(
+    "Concurrent producer threads never miss a wake across epoch capture and block delivery",
+    .enabled(if: !isWASI)
+  )
   func concurrentProducersNeverMissWake() {
     let scheduler = FakeWakeScheduler()
     let coordinator = MainLoopWakeCoordinator { block in

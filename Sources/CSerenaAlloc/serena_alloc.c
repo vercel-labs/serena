@@ -188,6 +188,13 @@ SerenaThreadCPUTime serena_read_thread_cpu_time(void) {
   return time;
 }
 
+#if defined(__wasm__)
+static uint64_t serena_read_wasm_linear_memory_bytes(void) {
+  uint64_t pages = (uint64_t)__builtin_wasm_memory_size(0);
+  return (pages > UINT64_MAX / 65536ull) ? UINT64_MAX : (pages * 65536ull);
+}
+#endif
+
 uint64_t serena_read_process_rss_bytes(void) {
 #if defined(__APPLE__)
   struct mach_task_basic_info info;
@@ -244,6 +251,8 @@ uint64_t serena_read_process_rss_bytes(void) {
     return (uint64_t)pmc.WorkingSetSize;
   }
   return 0;
+#elif defined(__wasm__)
+  return serena_read_wasm_linear_memory_bytes();
 #else
   return 0;
 #endif
@@ -286,6 +295,8 @@ uint64_t serena_read_process_phys_footprint_bytes(void) {
     return (uint64_t)pmcex.WorkingSetSize;
   }
   return serena_read_process_rss_bytes();
+#elif defined(__wasm__)
+  return serena_read_wasm_linear_memory_bytes();
 #else
   return 0;
 #endif
@@ -336,6 +347,8 @@ uint64_t serena_read_process_peak_footprint_bytes(void) {
     return (uint64_t)pmc.PeakWorkingSetSize;
   }
   return serena_read_process_phys_footprint_bytes();
+#elif defined(__wasm__)
+  return serena_read_wasm_linear_memory_bytes();
 #else
   return 0;
 #endif

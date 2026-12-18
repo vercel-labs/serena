@@ -1,11 +1,14 @@
-import Logging
 import SerenaCore
 import SerenaRuntime
 import SerenaUI
-import ServiceLifecycle
 import Testing
 
 @testable import SerenaInspector
+
+#if canImport(NIOPosix)
+  import Logging
+  import ServiceLifecycle
+#endif
 
 #if canImport(Darwin)
   import Darwin
@@ -71,102 +74,106 @@ internal enum PerfTestSocketPath {
 @Suite("SerenaInspector perf.metrics RPC")
 struct InspectorPerfMetricsTests {
   init() { ensureTestGPUBackendRegistered() }
-  @Test("perf.metrics over live UDS returns valid telemetry, clamps recentLimit, and resets ring")
-  func perfMetricsLiveUDSAndReset() async throws {
-    let socketPath = PerfTestSocketPath.unique()
-    let adapter = await makePerfAdapter()
-    for step in 0..<3 {
-      _ = try await adapter.commitAndRender(at: Double(step) * (1.0 / 60.0), recordTrace: false)
-    }
-
-    let server = InspectorServer(
-      transport: .unixDomainSocket(path: socketPath),
-      target: adapter,
-      logger: Logger(label: "serena.inspector.test.perf-uds")
+  #if canImport(NIOPosix)
+    @Test(
+      "perf.metrics over live UDS returns valid telemetry, clamps recentLimit, and resets ring"
     )
-    let group = ServiceGroup(
-      services: [server],
-      logger: Logger(label: "serena.service-group.test.perf-uds")
-    )
-    let groupTask = Task { try await group.run() }
-    _ = try await server.waitUntilListening()
+    func perfMetricsLiveUDSAndReset() async throws {
+      let socketPath = PerfTestSocketPath.unique()
+      let adapter = await makePerfAdapter()
+      for step in 0..<3 {
+        _ = try await adapter.commitAndRender(at: Double(step) * (1.0 / 60.0), recordTrace: false)
+      }
 
-    let client = try await InspectorClient.connect(to: .unixDomainSocket(path: socketPath))
-    do {
-      try await verifyLivePerfMetricsFlow(client: client, adapter: adapter)
-    } catch {
+      let server = InspectorServer(
+        transport: .unixDomainSocket(path: socketPath),
+        target: adapter,
+        logger: Logger(label: "serena.inspector.test.perf-uds")
+      )
+      let group = ServiceGroup(
+        services: [server],
+        logger: Logger(label: "serena.service-group.test.perf-uds")
+      )
+      let groupTask = Task { try await group.run() }
+      _ = try await server.waitUntilListening()
+
+      let client = try await InspectorClient.connect(to: .unixDomainSocket(path: socketPath))
+      do {
+        try await verifyLivePerfMetricsFlow(client: client, adapter: adapter)
+      } catch {
+        await client.close()
+        await group.triggerGracefulShutdown()
+        _ = try? await groupTask.value
+        throw error
+      }
+
       await client.close()
       await group.triggerGracefulShutdown()
-      _ = try? await groupTask.value
-      throw error
+      try await groupTask.value
     }
 
-    await client.close()
-    await group.triggerGracefulShutdown()
-    try await groupTask.value
-  }
+    private func verifyLivePerfMetricsFlow(
+      client: InspectorClient,
+      adapter: AppHostInspectorAdapter<PerfMetricsDemoView>
+    ) async throws {
+      let base = try await client.call(method: "perf.metrics")
+      try verifyPerfMetricsPayload(base, expectedMinSamples: 3, expectRecentFrames: false)
 
-  private func verifyLivePerfMetricsFlow(
-    client: InspectorClient,
-    adapter: AppHostInspectorAdapter<PerfMetricsDemoView>
-  ) async throws {
-    let base = try await client.call(method: "perf.metrics")
-    try verifyPerfMetricsPayload(base, expectedMinSamples: 3, expectRecentFrames: false)
+      let withRecent = try await client.call(
+        method: "perf.metrics",
+        params: .object(["recentLimit": .int(2)])
+      )
+      try verifyPerfMetricsPayload(withRecent, expectedMinSamples: 3, expectRecentFrames: true)
+      let recent2 = try #require(withRecent["recentFrames"]?.arrayValue)
+      #expect(recent2.count == 2)
+      try verifyRecentFrameSample(recent2[0])
+      try verifyRecentFrameSample(recent2[1])
+      let firstIdx = try #require(recent2[0]["frameIndex"]?.intValue)
+      let secondIdx = try #require(recent2[1]["frameIndex"]?.intValue)
+      #expect(secondIdx >= firstIdx)
 
-    let withRecent = try await client.call(
-      method: "perf.metrics",
-      params: .object(["recentLimit": .int(2)])
-    )
-    try verifyPerfMetricsPayload(withRecent, expectedMinSamples: 3, expectRecentFrames: true)
-    let recent2 = try #require(withRecent["recentFrames"]?.arrayValue)
-    #expect(recent2.count == 2)
-    try verifyRecentFrameSample(recent2[0])
-    try verifyRecentFrameSample(recent2[1])
-    let firstIdx = try #require(recent2[0]["frameIndex"]?.intValue)
-    let secondIdx = try #require(recent2[1]["frameIndex"]?.intValue)
-    #expect(secondIdx >= firstIdx)
+      let zeroRecent = try await client.call(
+        method: "perf.metrics",
+        params: .object(["recentLimit": .int(0)])
+      )
+      #expect(zeroRecent["recentFrames"]?.arrayValue?.isEmpty == true)
 
-    let zeroRecent = try await client.call(
-      method: "perf.metrics",
-      params: .object(["recentLimit": .int(0)])
-    )
-    #expect(zeroRecent["recentFrames"]?.arrayValue?.isEmpty == true)
+      let negRecent = try await client.call(
+        method: "perf.metrics",
+        params: .object(["recentLimit": .int(-15)])
+      )
+      #expect(negRecent["recentFrames"]?.arrayValue?.isEmpty == true)
 
-    let negRecent = try await client.call(
-      method: "perf.metrics",
-      params: .object(["recentLimit": .int(-15)])
-    )
-    #expect(negRecent["recentFrames"]?.arrayValue?.isEmpty == true)
+      let hugeRecent = try await client.call(
+        method: "perf.metrics",
+        params: .object(["recentLimit": .int(999)])
+      )
+      let recentAll = try #require(hugeRecent["recentFrames"]?.arrayValue)
+      #expect(recentAll.count == 3)
 
-    let hugeRecent = try await client.call(
-      method: "perf.metrics",
-      params: .object(["recentLimit": .int(999)])
-    )
-    let recentAll = try #require(hugeRecent["recentFrames"]?.arrayValue)
-    #expect(recentAll.count == 3)
+      let resetSnapshot = try await client.call(
+        method: "perf.metrics",
+        params: .object(["reset": .bool(true), "recentLimit": .int(10)])
+      )
+      #expect(resetSnapshot["sampleCount"] == .int(3))
+      #expect(resetSnapshot["recentFrames"]?.arrayValue?.count == 3)
 
-    let resetSnapshot = try await client.call(
-      method: "perf.metrics",
-      params: .object(["reset": .bool(true), "recentLimit": .int(10)])
-    )
-    #expect(resetSnapshot["sampleCount"] == .int(3))
-    #expect(resetSnapshot["recentFrames"]?.arrayValue?.count == 3)
+      let afterReset = try await client.call(
+        method: "perf.metrics",
+        params: .object(["recentLimit": .int(10)])
+      )
+      #expect(afterReset["sampleCount"] == .int(0))
+      #expect(afterReset["totalFramesRecorded"] == .int(0))
+      #expect(afterReset["recentFrames"]?.arrayValue?.isEmpty == true)
+      #expect((afterReset["residentBytes"]?.intValue ?? 0) > 0)
+      #expect(afterReset["adapterName"]?.stringValue?.isEmpty == false)
 
-    let afterReset = try await client.call(
-      method: "perf.metrics",
-      params: .object(["recentLimit": .int(10)])
-    )
-    #expect(afterReset["sampleCount"] == .int(0))
-    #expect(afterReset["totalFramesRecorded"] == .int(0))
-    #expect(afterReset["recentFrames"]?.arrayValue?.isEmpty == true)
-    #expect((afterReset["residentBytes"]?.intValue ?? 0) > 0)
-    #expect(afterReset["adapterName"]?.stringValue?.isEmpty == false)
-
-    _ = try await adapter.commitAndRender(at: 0.1, recordTrace: false)
-    let afterNewFrame = try await client.call(method: "perf.metrics")
-    #expect(afterNewFrame["sampleCount"] == .int(1))
-    #expect(afterNewFrame["totalFramesRecorded"] == .int(1))
-  }
+      _ = try await adapter.commitAndRender(at: 0.1, recordTrace: false)
+      let afterNewFrame = try await client.call(method: "perf.metrics")
+      #expect(afterNewFrame["sampleCount"] == .int(1))
+      #expect(afterNewFrame["totalFramesRecorded"] == .int(1))
+    }
+  #endif
 
   @Test("perf.metrics validates parameter types and rejects malformed inputs with -32602")
   func perfMetricsParameterValidation() async throws {
@@ -314,7 +321,9 @@ struct InspectorPerfMetricsTests {
     #expect(after["p50LowerMs"]?.doubleValue == 0.0)
     #expect(after["recentFrames"]?.arrayValue?.count == Int(expectedAfterReset))
   }
+}
 
+extension InspectorPerfMetricsTests {
   @AppActor
   private func recordPendingLowerMs(
     on adapter: AppHostInspectorAdapter<PerfMetricsDemoView>,
@@ -349,64 +358,66 @@ struct InspectorPerfMetricsTests {
     return AppHostInspectorAdapter(host: host)
   }
 
-  private func verifyPerfMetricsPayload(
-    _ payload: JSONValue,
-    expectedMinSamples: Int64,
-    expectRecentFrames: Bool
-  ) throws {
-    let sampleCount = try #require(payload["sampleCount"]?.intValue)
-    #expect(sampleCount >= expectedMinSamples)
-    let totalFrames = try #require(payload["totalFramesRecorded"]?.intValue)
-    #expect(totalFrames >= expectedMinSamples)
+  #if canImport(NIOPosix)
+    private func verifyPerfMetricsPayload(
+      _ payload: JSONValue,
+      expectedMinSamples: Int64,
+      expectRecentFrames: Bool
+    ) throws {
+      let sampleCount = try #require(payload["sampleCount"]?.intValue)
+      #expect(sampleCount >= expectedMinSamples)
+      let totalFrames = try #require(payload["totalFramesRecorded"]?.intValue)
+      #expect(totalFrames >= expectedMinSamples)
 
-    let numericKeys = [
-      "p50TotalMs",
-      "p95TotalMs",
-      "p50LowerMs",
-      "p50LayoutMs",
-      "p50EncodeMs",
-      "p50UploadMs",
-      "p50GpuSubmitMs",
-      "p50ReadbackMs",
-      "avgInstances",
-      "avgLayerPasses",
-      "avgCommandBuffers",
-      "avgDrawCalls",
-    ]
-    for key in numericKeys {
-      let value = try #require(payload[key]?.doubleValue)
-      #expect(value.isFinite && value >= 0.0)
+      let numericKeys = [
+        "p50TotalMs",
+        "p95TotalMs",
+        "p50LowerMs",
+        "p50LayoutMs",
+        "p50EncodeMs",
+        "p50UploadMs",
+        "p50GpuSubmitMs",
+        "p50ReadbackMs",
+        "avgInstances",
+        "avgLayerPasses",
+        "avgCommandBuffers",
+        "avgDrawCalls",
+      ]
+      for key in numericKeys {
+        let value = try #require(payload[key]?.doubleValue)
+        #expect(value.isFinite && value >= 0.0)
+      }
+      let p50 = try #require(payload["p50TotalMs"]?.doubleValue)
+      let p95 = try #require(payload["p95TotalMs"]?.doubleValue)
+      #expect(p95 >= p50)
+      #expect((payload["skippedFrames"]?.intValue ?? -1) >= 0)
+      #expect(payload["adapterName"]?.stringValue?.isEmpty == false)
+      #expect(payload["backendKind"]?.stringValue?.isEmpty == false)
+      #expect(payload["supportsTimestampQueries"]?.boolValue != nil)
+      #expect(payload["isUsingHardwareGPU"]?.boolValue != nil)
+      #expect((payload["residentBytes"]?.intValue ?? 0) > 0)
+
+      if expectRecentFrames {
+        #expect(payload["recentFrames"]?.arrayValue != nil)
+      } else {
+        #expect(payload["recentFrames"] == nil)
+      }
     }
-    let p50 = try #require(payload["p50TotalMs"]?.doubleValue)
-    let p95 = try #require(payload["p95TotalMs"]?.doubleValue)
-    #expect(p95 >= p50)
-    #expect((payload["skippedFrames"]?.intValue ?? -1) >= 0)
-    #expect(payload["adapterName"]?.stringValue?.isEmpty == false)
-    #expect(payload["backendKind"]?.stringValue?.isEmpty == false)
-    #expect(payload["supportsTimestampQueries"]?.boolValue != nil)
-    #expect(payload["isUsingHardwareGPU"]?.boolValue != nil)
-    #expect((payload["residentBytes"]?.intValue ?? 0) > 0)
 
-    if expectRecentFrames {
-      #expect(payload["recentFrames"]?.arrayValue != nil)
-    } else {
-      #expect(payload["recentFrames"] == nil)
+    private func verifyRecentFrameSample(_ sample: JSONValue) throws {
+      #expect((sample["frameIndex"]?.intValue ?? 0) >= 1)
+      #expect((sample["totalFrameMs"]?.doubleValue ?? -1.0) >= 0.0)
+      #expect((sample["encodeMs"]?.doubleValue ?? -1.0) >= 0.0)
+      #expect((sample["uploadMs"]?.doubleValue ?? -1.0) >= 0.0)
+      #expect((sample["gpuSubmitMs"]?.doubleValue ?? -1.0) >= 0.0)
+      #expect((sample["readbackMs"]?.doubleValue ?? -1.0) >= 0.0)
+      #expect((sample["instanceCount"]?.intValue ?? -1) >= 0)
+      #expect((sample["layerPassCount"]?.intValue ?? -1) >= 0)
+      #expect((sample["commandBufferCount"]?.intValue ?? -1) >= 0)
+      #expect((sample["drawCallCount"]?.intValue ?? -1) >= 0)
+      #expect(sample["wasSkipped"]?.boolValue != nil)
     }
-  }
-
-  private func verifyRecentFrameSample(_ sample: JSONValue) throws {
-    #expect((sample["frameIndex"]?.intValue ?? 0) >= 1)
-    #expect((sample["totalFrameMs"]?.doubleValue ?? -1.0) >= 0.0)
-    #expect((sample["encodeMs"]?.doubleValue ?? -1.0) >= 0.0)
-    #expect((sample["uploadMs"]?.doubleValue ?? -1.0) >= 0.0)
-    #expect((sample["gpuSubmitMs"]?.doubleValue ?? -1.0) >= 0.0)
-    #expect((sample["readbackMs"]?.doubleValue ?? -1.0) >= 0.0)
-    #expect((sample["instanceCount"]?.intValue ?? -1) >= 0)
-    #expect((sample["layerPassCount"]?.intValue ?? -1) >= 0)
-    #expect((sample["commandBufferCount"]?.intValue ?? -1) >= 0)
-    #expect((sample["drawCallCount"]?.intValue ?? -1) >= 0)
-    #expect(sample["wasSkipped"]?.boolValue != nil)
-  }
+  #endif
 
   private func expectInvalidParams(_ body: () async throws -> Void) async {
     do {

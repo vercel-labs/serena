@@ -167,70 +167,76 @@ struct HeadlessWebViewTests {
     #expect(session.nativeSurfacePlacements.count == 1)
   }
 
-  @Test("DesktopAppLauncher forwards nativeWindowHandle & dismantles native surfaces cleanly")
-  func liveWindowSessionForwardsParentWindowAndDismantleOrder() async throws {
-    let expectedHandle = NativeSurfaceHandle(bitPattern: 0xCAFE_BABE_5678)
-    let webDriver = RecordingParentWebViewDriver()
-    let customDriver = RecordingParentSurfaceDriver()
-    let customParent = Mutex<NativeSurfaceHandle?>(nil)
-    let dismantleCalled = Mutex<Bool>(false)
-
-    let runner = DedicatedWebViewWindowThread(name: "test.p49.webview.live")
-    defer { runner.executor.stop() }
-    let stats = try await runner.runSync {
-      try DesktopAppLauncher.runSingleWindow(
-        width: 320,
-        height: 220,
-        options: DesktopLaunchOptions(
-          preferNativeWebGPU: false,
-          visible: false,
-          enableAccessibility: false,
-          maxFrames: 1,
-          useMockLaunchContext: true
-        ),
-        windowFactory: { config in
-          Phase49MockLiveWindowHost(config: config, nativeWindowHandle: expectedHandle)
-        },
-        makeRoot: {
-          VStack {
-            WebView(html: "<title>LiveDesktop</title>")
-              .webViewDriver(webDriver)
-              .frame(width: 200, height: 100)
-            Phase49LiveRepresentable(
-              driver: customDriver,
-              onMake: { h in customParent.withLock { $0 = h } },
-              onDismantle: { dismantleCalled.withLock { $0 = true } }
-            )
-            .frame(width: 200, height: 100)
-          }
-        }
+  #if !os(WASI)
+    @Test("DesktopAppLauncher forwards nativeWindowHandle & dismantles native surfaces cleanly")
+    func liveWindowSessionForwardsParentWindowAndDismantleOrder() async throws {
+      let expectedHandle = NativeSurfaceHandle(
+        bitPattern: UInt(truncatingIfNeeded: 0xCAFE_BABE_5678 as UInt64)
       )
+      let webDriver = RecordingParentWebViewDriver()
+      let customDriver = RecordingParentSurfaceDriver()
+      let customParent = Mutex<NativeSurfaceHandle?>(nil)
+      let dismantleCalled = Mutex<Bool>(false)
+
+      let runner = DedicatedWebViewWindowThread(name: "test.p49.webview.live")
+      defer { runner.executor.stop() }
+      let stats = try await runner.runSync {
+        try DesktopAppLauncher.runSingleWindow(
+          width: 320,
+          height: 220,
+          options: DesktopLaunchOptions(
+            preferNativeWebGPU: false,
+            visible: false,
+            enableAccessibility: false,
+            maxFrames: 1,
+            useMockLaunchContext: true
+          ),
+          windowFactory: { config in
+            Phase49MockLiveWindowHost(config: config, nativeWindowHandle: expectedHandle)
+          },
+          makeRoot: {
+            VStack {
+              WebView(html: "<title>LiveDesktop</title>")
+                .webViewDriver(webDriver)
+                .frame(width: 200, height: 100)
+              Phase49LiveRepresentable(
+                driver: customDriver,
+                onMake: { h in customParent.withLock { $0 = h } },
+                onDismantle: { dismantleCalled.withLock { $0 = true } }
+              )
+              .frame(width: 200, height: 100)
+            }
+          }
+        )
+      }
+
+      #expect(stats.framesPresented == 1)
+      #expect(webDriver.capturedParents == [expectedHandle])
+      #expect(customParent.withLock { $0 } == expectedHandle)
+      #expect(dismantleCalled.withLock { $0 })
+      #expect(webDriver.inner.activeSurfaceCount == 0)
+      #expect(customDriver.activeCount == 0)
+    }
+  #endif
+}
+
+#if !os(WASI)
+  private actor DedicatedWebViewWindowThread {
+    nonisolated let executor: DedicatedThreadExecutor
+
+    init(name: String) {
+      self.executor = DedicatedThreadExecutor(name: name)
     }
 
-    #expect(stats.framesPresented == 1)
-    #expect(webDriver.capturedParents == [expectedHandle])
-    #expect(customParent.withLock { $0 } == expectedHandle)
-    #expect(dismantleCalled.withLock { $0 })
-    #expect(webDriver.inner.activeSurfaceCount == 0)
-    #expect(customDriver.activeCount == 0)
-  }
-}
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+      unsafe executor.asUnownedSerialExecutor()
+    }
 
-private actor DedicatedWebViewWindowThread {
-  nonisolated let executor: DedicatedThreadExecutor
-
-  init(name: String) {
-    self.executor = DedicatedThreadExecutor(name: name)
+    func runSync<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
+      try work()
+    }
   }
-
-  nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
-
-  func runSync<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
-    try work()
-  }
-}
+#endif
 
 private struct Phase49ToolingNoopWake: WindowWakeHandle { func wake() {} }
 

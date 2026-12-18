@@ -11,10 +11,13 @@ struct MemoryAndColdTests {
     var label: String = "default"
   }
 
-  @Test("Cold<T> occupies 8 bytes inline, allocates nothing when nil, and isolates CoW mutations")
+  @Test(
+    "Cold<T> occupies one pointer inline, allocates nothing when nil, and isolates CoW mutations"
+  )
   func coldSizeZeroAllocAndCowIsolation() {
-    #expect(MemoryLayout<Cold<Int>>.size == 8)
-    #expect(MemoryLayout<Cold<LargePayload>>.size == 8)
+    let pointerSize = unsafe MemoryLayout<UnsafeRawPointer>.size
+    #expect(MemoryLayout<Cold<Int>>.size == pointerSize)
+    #expect(MemoryLayout<Cold<LargePayload>>.size == pointerSize)
 
     var empty = Cold<LargePayload>()
     #expect(!empty.isAllocated)

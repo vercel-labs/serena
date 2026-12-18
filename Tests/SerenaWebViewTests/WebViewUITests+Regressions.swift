@@ -181,67 +181,73 @@ private struct ParentWindowDesktopApp: App {
   }
 }
 
-private actor DedicatedWebViewTestThread {
-  nonisolated let executor: DedicatedThreadExecutor
+#if !os(WASI)
+  private actor DedicatedWebViewTestThread {
+    nonisolated let executor: DedicatedThreadExecutor
 
-  init(name: String) {
-    self.executor = DedicatedThreadExecutor(name: name)
-  }
-
-  nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
-
-  func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
-    try work()
-  }
-}
-
-private func runOffCooperativePool<T: Sendable>(
-  name: String,
-  _ work: @escaping @Sendable () throws -> T
-) async throws -> T {
-  let thread = DedicatedWebViewTestThread(name: name)
-  defer { thread.executor.stop() }
-  return try await thread.run(work)
-}
-
-extension WebViewUITests {
-  @Test("DesktopWindowLoop forwards host.nativeWindowHandle to WebView & Representable")
-  func desktopWindowLoopForwardsNativeWindowHandle() async throws {
-    let expectedHandle = NativeSurfaceHandle(bitPattern: 0xDEAD_BEEF_1234)
-    let webDriver = SpyWebViewDriver()
-    let customDriver = MockCustomSurfaceDriver()
-    let capturedCustomParent = Mutex<NativeSurfaceHandle?>(nil)
-
-    let stats = try await runOffCooperativePool(name: "test.p49.nativeWindowHandle") {
-      try DesktopAppLauncher.run(
-        makeApp: {
-          ParentWindowDesktopApp(
-            webDriver: webDriver,
-            customDriver: customDriver,
-            onCustomParent: { handle in capturedCustomParent.withLock { $0 = handle } }
-          )
-        },
-        options: DesktopLaunchOptions(
-          preferNativeWebGPU: false,
-          visible: false,
-          enableAccessibility: false,
-          maxFrames: 1,
-          useMockLaunchContext: true
-        ),
-        windowFactory: { config in
-          MockParentWindowHost(config: config, nativeWindowHandle: expectedHandle)
-        }
-      )
+    init(name: String) {
+      self.executor = DedicatedThreadExecutor(name: name)
     }
 
-    #expect(stats.framesPresented == 1)
-    #expect(webDriver.createdParentWindows == [expectedHandle])
-    #expect(capturedCustomParent.withLock { $0 } == expectedHandle)
-    #expect(webDriver.inner.activeSurfaceCount == 0)
-    #expect(customDriver.activeCount == 0)
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+      unsafe executor.asUnownedSerialExecutor()
+    }
+
+    func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
+      try work()
+    }
   }
+
+  private func runOffCooperativePool<T: Sendable>(
+    name: String,
+    _ work: @escaping @Sendable () throws -> T
+  ) async throws -> T {
+    let thread = DedicatedWebViewTestThread(name: name)
+    defer { thread.executor.stop() }
+    return try await thread.run(work)
+  }
+#endif
+
+extension WebViewUITests {
+  #if !os(WASI)
+    @Test("DesktopWindowLoop forwards host.nativeWindowHandle to WebView & Representable")
+    func desktopWindowLoopForwardsNativeWindowHandle() async throws {
+      let expectedHandle = NativeSurfaceHandle(
+        bitPattern: UInt(truncatingIfNeeded: 0xDEAD_BEEF_1234 as UInt64)
+      )
+      let webDriver = SpyWebViewDriver()
+      let customDriver = MockCustomSurfaceDriver()
+      let capturedCustomParent = Mutex<NativeSurfaceHandle?>(nil)
+
+      let stats = try await runOffCooperativePool(name: "test.p49.nativeWindowHandle") {
+        try DesktopAppLauncher.run(
+          makeApp: {
+            ParentWindowDesktopApp(
+              webDriver: webDriver,
+              customDriver: customDriver,
+              onCustomParent: { handle in capturedCustomParent.withLock { $0 = handle } }
+            )
+          },
+          options: DesktopLaunchOptions(
+            preferNativeWebGPU: false,
+            visible: false,
+            enableAccessibility: false,
+            maxFrames: 1,
+            useMockLaunchContext: true
+          ),
+          windowFactory: { config in
+            MockParentWindowHost(config: config, nativeWindowHandle: expectedHandle)
+          }
+        )
+      }
+
+      #expect(stats.framesPresented == 1)
+      #expect(webDriver.createdParentWindows == [expectedHandle])
+      #expect(capturedCustomParent.withLock { $0 } == expectedHandle)
+      #expect(webDriver.inner.activeSurfaceCount == 0)
+      #expect(customDriver.activeCount == 0)
+    }
+  #endif
 
   @Test("Thread-0 WKWebView unmount before & after create leaks zero handles")
   @AppActor

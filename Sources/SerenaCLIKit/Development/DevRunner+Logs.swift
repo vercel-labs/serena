@@ -17,7 +17,7 @@ private import Synchronization
   private import Android
 #endif
 
-#if !os(Windows)
+#if !os(Windows) && !os(WASI)
   private import SystemPackage
 #endif
 
@@ -68,7 +68,7 @@ internal final class DevLogBatch: Sendable {
   }
 }
 
-#if !os(Windows)
+#if !os(Windows) && !os(WASI)
   @safe
   private enum DevLogFile {
     /// Validate the descriptor we write, not a path snapshot. Never append to another
@@ -144,7 +144,7 @@ extension DevRunner {
       var combined: [UInt8]
       var rotate = bytes.count > limit
       do {
-        #if !os(Windows)
+        #if !os(Windows) && !os(WASI)
           if try DevLogFile.appendIfFits(bytes, to: path, limit: limit) { return }
         #endif
         let existing = try BoundedFileIO.readTail(

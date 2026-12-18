@@ -76,7 +76,7 @@ struct MCPStdioTests {
     }
   }
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     // Darwin updates unrelated F_GETFL bits on a successful pipe write.
     private func nonblockingFlag(_ fd: Int32) throws -> Int32 {
       let flags = fcntl(fd, F_GETFL, 0)
@@ -182,72 +182,74 @@ struct MCPStdioTests {
     }
   #endif
 
-  @Test("Cancel while peer holds input open or refuses to read output", arguments: [false, true])
-  func cancelStalledPeer(stalledWrite: Bool) async throws {
-    let reply = stalledWrite ? String(repeating: "x", count: 1_048_576) : "ack"
-    let handleLine: @Sendable (String) async -> String? = { line in
-      #expect(line == "request")
-      return reply
+  #if !os(WASI)
+    @Test("Cancel while peer holds input open or refuses to read output", arguments: [false, true])
+    func cancelStalledPeer(stalledWrite: Bool) async throws {
+      let reply = stalledWrite ? String(repeating: "x", count: 1_048_576) : "ack"
+      let handleLine: @Sendable (String) async -> String? = { line in
+        #expect(line == "request")
+        return reply
+      }
+      var peerTransferred = false
+      #if os(Windows)
+        let input = try WindowsPipe()
+        defer {
+          input.closeRead()
+          if !peerTransferred { input.closeWrite() }
+        }
+        try input.sendRequest()
+        let output = try WindowsPipe()
+        defer { output.closeWrite() }
+        peerTransferred = true
+        try await Self.checkCancellation {
+          try output.hasData()
+        } releasePeer: {
+          input.closeWrite()
+          output.closeRead()
+        } run: {
+          try await MCPStdioSession.runWindows(
+            inputBits: input.readBits, outputBits: output.writeBits, handleLine: handleLine
+          )
+        }
+      #else
+        let root = try RegressionFS.makeTempDir(prefix: "serena-stalled-mcp")
+        defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+        let path = "\(root)/lines"
+        try POSIXFileIO.writeUTF8(stalledWrite ? "request\n" : "", to: path)
+        let file = try RegressionFS.openPath(path, flags: O_RDWR)
+        defer { _ = close(file) }
+        let pipe = try RegressionFS.makePipe()
+        let pipeFD = stalledWrite ? pipe.writeFD : pipe.readFD
+        let peerFD = stalledWrite ? pipe.readFD : pipe.writeFD
+        defer {
+          _ = close(pipeFD)
+          if !peerTransferred { _ = close(peerFD) }
+        }
+        let flags = try nonblockingFlag(pipeFD)
+        if !stalledWrite { try RegressionFS.writeAll(Array("request\n".utf8), to: pipe.writeFD) }
+        peerTransferred = true
+        try await Self.checkCancellation {
+          // Observe a real pending write, or the acknowledgement in the shared file description.
+          if stalledWrite { return try Self.hasData(pipe.readFD) }
+          let offset = lseek(file, 0, SEEK_CUR)
+          try #require(offset >= 0)
+          return offset > 0
+        } releasePeer: {
+          _ = close(peerFD)
+        } run: {
+          try await MCPStdioSession.run(
+            inputFD: stalledWrite ? file : pipe.readFD,
+            outputFD: stalledWrite ? pipe.writeFD : file,
+            handleLine: handleLine
+          )
+        }
+        #expect(RegressionFS.isDescriptorOpen(file))
+        #expect(try nonblockingFlag(pipeFD) == flags)
+      #endif
     }
-    var peerTransferred = false
-    #if os(Windows)
-      let input = try WindowsPipe()
-      defer {
-        input.closeRead()
-        if !peerTransferred { input.closeWrite() }
-      }
-      try input.sendRequest()
-      let output = try WindowsPipe()
-      defer { output.closeWrite() }
-      peerTransferred = true
-      try await Self.checkCancellation {
-        try output.hasData()
-      } releasePeer: {
-        input.closeWrite()
-        output.closeRead()
-      } run: {
-        try await MCPStdioSession.runWindows(
-          inputBits: input.readBits, outputBits: output.writeBits, handleLine: handleLine
-        )
-      }
-    #else
-      let root = try RegressionFS.makeTempDir(prefix: "serena-stalled-mcp")
-      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
-      let path = "\(root)/lines"
-      try POSIXFileIO.writeUTF8(stalledWrite ? "request\n" : "", to: path)
-      let file = try RegressionFS.openPath(path, flags: O_RDWR)
-      defer { _ = close(file) }
-      let pipe = try RegressionFS.makePipe()
-      let pipeFD = stalledWrite ? pipe.writeFD : pipe.readFD
-      let peerFD = stalledWrite ? pipe.readFD : pipe.writeFD
-      defer {
-        _ = close(pipeFD)
-        if !peerTransferred { _ = close(peerFD) }
-      }
-      let flags = try nonblockingFlag(pipeFD)
-      if !stalledWrite { try RegressionFS.writeAll(Array("request\n".utf8), to: pipe.writeFD) }
-      peerTransferred = true
-      try await Self.checkCancellation {
-        // Observe a real pending write, or the acknowledgement in the shared file description.
-        if stalledWrite { return try Self.hasData(pipe.readFD) }
-        let offset = lseek(file, 0, SEEK_CUR)
-        try #require(offset >= 0)
-        return offset > 0
-      } releasePeer: {
-        _ = close(peerFD)
-      } run: {
-        try await MCPStdioSession.run(
-          inputFD: stalledWrite ? file : pipe.readFD,
-          outputFD: stalledWrite ? pipe.writeFD : file,
-          handleLine: handleLine
-        )
-      }
-      #expect(RegressionFS.isDescriptorOpen(file))
-      #expect(try nonblockingFlag(pipeFD) == flags)
-    #endif
-  }
+  #endif
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     @safe
     private static func hasData(_ fd: Int32) throws -> Bool {
       var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)

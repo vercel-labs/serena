@@ -131,7 +131,10 @@ package enum WebPDecoder {
     guard riffSize >= 4 else {
       throw .invalidHeader("Invalid WebP RIFF size")
     }
-    let (riffEnd, overflowRiff) = Int(riffSize).addingReportingOverflow(8)
+    guard let riffSizeInt = Int(exactly: riffSize) else {
+      throw .corruptData("Truncated WebP RIFF container")
+    }
+    let (riffEnd, overflowRiff) = riffSizeInt.addingReportingOverflow(8)
     guard !overflowRiff && riffEnd <= bytes.count else {
       throw .corruptData("Truncated WebP RIFF container")
     }
@@ -141,10 +144,13 @@ package enum WebPDecoder {
     var payload: WebPPayload?
     var orientation: EXIFOrientation?
     var alphaRange: Range<Int>?
-    while offset + 8 <= riffEnd {
+    while riffEnd - offset >= 8 {
       let chunkSize = readUInt32LE(bytes, at: offset + 4)
+      guard let chunkSizeInt = Int(exactly: chunkSize) else {
+        throw .corruptData("Truncated WebP chunk payload")
+      }
       let payloadStart = offset + 8
-      let (payloadEnd, ovEnd) = payloadStart.addingReportingOverflow(Int(chunkSize))
+      let (payloadEnd, ovEnd) = payloadStart.addingReportingOverflow(chunkSizeInt)
       guard !ovEnd && payloadEnd <= riffEnd else {
         throw .corruptData("Truncated WebP chunk payload")
       }
@@ -177,9 +183,9 @@ package enum WebPDecoder {
         try ImageDecoder.validateDimensions(width: width, height: height)
         canvas = Canvas(width: width, height: height)
       }
-      let paddedSize = Int(chunkSize) + (Int(chunkSize) & 1)
+      let (paddedSize, ovPad) = chunkSizeInt.addingReportingOverflow(chunkSizeInt & 1)
       let (nextOffset, ovNext) = payloadStart.addingReportingOverflow(paddedSize)
-      guard !ovNext && nextOffset <= riffEnd else {
+      guard !ovPad && !ovNext && nextOffset <= riffEnd else {
         throw .corruptData("Truncated WebP chunk padding")
       }
       offset = nextOffset

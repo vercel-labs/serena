@@ -132,11 +132,13 @@ struct DesktopServicePolicyTests {
     #elseif os(Linux)
       #expect(store is LinuxSecretStore)
     #else
-      return
+      #expect(store is UnsupportedCredentialStore)
     #endif
-    await #expect(throws: CredentialStoreError.invalidIdentifier) {
-      _ = try await store.getSecret(service: "bad\0", account: "a")
-    }
+    #if os(macOS) || os(Windows) || os(Linux)
+      await #expect(throws: CredentialStoreError.invalidIdentifier) {
+        _ = try await store.getSecret(service: "bad\0", account: "a")
+      }
+    #endif
   }
 }
 

@@ -59,8 +59,7 @@ enum SFNTGlyphDecoder {
     glyfBytes: Span<UInt8>,
     locaOffsets: [Int]
   ) -> Int {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx + 1 < locaOffsets.count else { return -1 }
+    guard let idx = Int(exactly: glyphID), idx < locaOffsets.count - 1 else { return -1 }
     let start = locaOffsets[idx]
     let end = locaOffsets[idx + 1]
     if start == end { return 0 }
@@ -106,8 +105,7 @@ enum SFNTGlyphDecoder {
     remainingComponents: inout Int
   ) throws(SFNTError) -> [[QuadraticSegment]] {
     guard depth <= maxCompoundDepth else { throw SFNTError.compoundRecursionLimitExceeded }
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx + 1 < locaOffsets.count else {
+    guard let idx = Int(exactly: glyphID), idx < locaOffsets.count - 1 else {
       throw SFNTError.invalidGlyphData(glyphID: glyphID)
     }
     let start = locaOffsets[idx]

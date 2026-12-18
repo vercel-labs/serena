@@ -4,33 +4,45 @@
 public actor AppActor {
   public static let shared = AppActor()
 
-  // A window evaluates the entire synchronous view hierarchy in one job. Give that
-  // job a predictable stack budget regardless of which thread requests the update.
-  private let executor = DedicatedThreadExecutor(
-    name: "serena.app", stackReservation: 8 * 1024 * 1024, userInitiated: true
-  )
+  #if !os(WASI)
+    // A window evaluates the entire synchronous view hierarchy in one job. Give that
+    // job a predictable stack budget regardless of which thread requests the update.
+    private let executor = DedicatedThreadExecutor(
+      name: "serena.app", stackReservation: 8 * 1024 * 1024, userInitiated: true
+    )
 
-  public nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
+    public nonisolated var unownedExecutor: UnownedSerialExecutor {
+      unsafe executor.asUnownedSerialExecutor()
+    }
+  #endif
 }
 
-/// Global actor pinned to a dedicated OS render/vsync thread.
+/// Global actor owning presentation state, analytic spring tracks, `Live<T>` sampling,
+/// 128-byte `GPUInstance` encoding, and GPU command submission.
 ///
-/// Owns the presented tree, analytic spring tracks, `Live<T>` sampling, 128-byte `GPUInstance`
-/// encoding, and GPU command submission — completely isolated from `@AppActor` pauses.
+/// Pinned to a dedicated OS render/vsync thread on desktop platforms so presentation stays
+/// isolated from `@AppActor` pauses, and backed by Swift's cooperative serial actor executor
+/// on single-threaded WASI.
 @globalActor
 package actor RenderActor {
   package static let shared = RenderActor()
 
-  private let executor = DedicatedThreadExecutor(name: "serena.render")
+  #if !os(WASI)
+    private let executor = DedicatedThreadExecutor(name: "serena.render")
 
-  package nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
+    package nonisolated var unownedExecutor: UnownedSerialExecutor {
+      unsafe executor.asUnownedSerialExecutor()
+    }
 
-  /// Numeric OS thread ID of the dedicated render thread (lock-free once started).
-  package nonisolated var renderThreadID: UInt64 {
-    executor.workerThreadID
-  }
+    /// Numeric OS thread ID of the dedicated render thread (lock-free once started).
+    package nonisolated var renderThreadID: UInt64 {
+      executor.workerThreadID
+    }
+  #else
+    /// Synthetic non-zero thread ID matching `DedicatedThreadExecutor.currentThreadNumericID()`
+    /// on single-threaded WASI.
+    package nonisolated var renderThreadID: UInt64 {
+      1
+    }
+  #endif
 }

@@ -352,7 +352,8 @@ struct SerenaI18nFormattersAndEnvTests {
   @Test("@Environment(\\.i18n), .i18n(_:), .locale(_:) propagate cleanly within size budgets")
   @UIActor
   func environmentPropagationAndSizeBudgets() async throws {
-    #expect(MemoryLayout<EnvironmentValues>.size == 8)
+    let pointerSize = unsafe MemoryLayout<UnsafeRawPointer>.size
+    #expect(MemoryLayout<EnvironmentValues>.size == pointerSize)
     #expect(MemoryLayout<EnvironmentDependency>.size <= 32)
 
     let catalog = MessageCatalog(
@@ -422,10 +423,17 @@ struct SerenaI18nFormattersAndEnvTests {
     #expect(dec.format(.nan) == "NaN" && cur.format(.nan) == "NaN" && pct.format(.nan) == "NaN")
     #expect(dec.format(.infinity) == "\u{221E}" && cur.format(.infinity) == "\u{221E}")
     #expect(pct.format(.infinity) == "\u{221E}" && pct.format(-.infinity) == "-\u{221E}")
-    #expect(intFmt.format(Int.min) == "-9,223,372,036,854,775,808")
-    #expect(dec.format(Int.min) == "-9,223,372,036,854,775,808")
-    #expect(cur.format(Int.min) == "-$9,223,372,036,854,775,808.00")
-    #expect(!pct.format(Int.min).contains(","))
+    #if _pointerBitWidth(_64)
+      #expect(intFmt.format(Int.min) == "-9,223,372,036,854,775,808")
+      #expect(dec.format(Int.min) == "-9,223,372,036,854,775,808")
+      #expect(cur.format(Int.min) == "-$9,223,372,036,854,775,808.00")
+      #expect(!pct.format(Int.min).contains(","))
+    #else
+      #expect(intFmt.format(Int.min) == "-2,147,483,648")
+      #expect(dec.format(Int.min) == "-2,147,483,648")
+      #expect(cur.format(Int.min) == "-$2,147,483,648.00")
+      #expect(pct.format(Int.min) == "-214,748,364,800%")
+    #endif
     #expect(!pct.format(Int.min).lowercased().contains("inf"))
 
     // Non-finite Double plural inputs resolve to `.other`, never `.zero` or `.one`.

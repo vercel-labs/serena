@@ -201,7 +201,7 @@ extension SFNTParser {
       let rawOff = try r.readUInt32(at: 12 + i * 4)
       guard rawOff <= 0x7FFF_FFFF else { throw SFNTError.invalidCollectionHeader }
       let off = Int(rawOff)
-      guard off >= headerEnd && off + 12 <= r.count else {
+      guard off >= headerEnd && off <= r.count - 12 else {
         throw SFNTError.invalidCollectionHeader
       }
       guard seen.insert(off).inserted else {

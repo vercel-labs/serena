@@ -1,13 +1,15 @@
 package import Logging
 private import SerenaCore
 private import SerenaInspector
-internal import ServiceLifecycle
-private import Subprocess
 
-#if canImport(System)
-  private import System
-#else
-  private import SystemPackage
+#if canImport(Subprocess)
+  internal import ServiceLifecycle
+  private import Subprocess
+  #if canImport(System)
+    private import System
+  #else
+    private import SystemPackage
+  #endif
 #endif
 
 /// Live incremental build-and-restart development runner powering `serena dev`.
@@ -97,43 +99,50 @@ package struct DevRunner: Sendable {
       return 0
     }
 
-    let runGroup: @Sendable () async throws(PackageError) -> Int32 = {
-      let service = DevRunnerService(options: options)
-      let serviceGroup = ServiceGroup(
-        services: [service],
-        gracefulShutdownSignals: LifecycleSignals.gracefulShutdown
-      )
-      do {
-        try await serviceGroup.run()
-      } catch let error as PackageError {
-        throw error
-      } catch is CancellationError {
-        return 0
-      } catch {
-        throw .commandFailed(
-          command: options.product ?? "serena-dev",
-          status: "dev-loop-error",
-          stderr: String(describing: error)
+    #if canImport(Subprocess)
+      let runGroup: @Sendable () async throws(PackageError) -> Int32 = {
+        let service = DevRunnerService(options: options)
+        let serviceGroup = ServiceGroup(
+          services: [service],
+          gracefulShutdownSignals: LifecycleSignals.gracefulShutdown
         )
+        do {
+          try await serviceGroup.run()
+        } catch let error as PackageError {
+          throw error
+        } catch is CancellationError {
+          return 0
+        } catch {
+          throw .commandFailed(
+            command: options.product ?? "serena-dev",
+            status: "dev-loop-error",
+            stderr: String(describing: error)
+          )
+        }
+        return service.exitCode
       }
-      return service.exitCode
-    }
 
-    let baseMetadata: Logger.Metadata =
-      options.product.map { ["product": "\($0)"] } ?? [:]
-    if var explicit = logger {
-      explicit[metadataKey: "serena.component"] = "dev"
-      for (key, value) in baseMetadata {
-        explicit[metadataKey: key] = value
+      let baseMetadata: Logger.Metadata =
+        options.product.map { ["product": "\($0)"] } ?? [:]
+      if var explicit = logger {
+        explicit[metadataKey: "serena.component"] = "dev"
+        for (key, value) in baseMetadata {
+          explicit[metadataKey: key] = value
+        }
+        return try await withLogger(explicit) { _ async throws(PackageError) in
+          try await runGroup()
+        }
       }
-      return try await withLogger(explicit) { _ async throws(PackageError) in
+      return try await SerenaLogging.withComponent("dev", metadata: baseMetadata) {
+        _ async throws(PackageError) in
         try await runGroup()
       }
-    }
-    return try await SerenaLogging.withComponent("dev", metadata: baseMetadata) {
-      _ async throws(PackageError) in
-      try await runGroup()
-    }
+    #else
+      throw .commandFailed(
+        command: "serena dev", status: "unsupported",
+        stderr: "Subprocess is unavailable on this platform"
+      )
+    #endif
   }
 }
 
@@ -342,63 +351,74 @@ extension DevRunner {
     }
 
     private func runChild(_ binary: String) async -> Result<Int32, PackageError> {
-      let environment = DevRunner.childEnvironment(
-        inspectorSocketPath: options.inspectorSocketPath,
-        inspectorTCPHost: options.inspectorTCPHost,
-        inspectorTCPPort: options.inspectorTCPPort
-      )
-      do {
-        try Task.checkCancellation()
-        if options.once {
+      #if canImport(Subprocess)
+        let environment = DevRunner.childEnvironment(
+          inspectorSocketPath: options.inspectorSocketPath,
+          inspectorTCPHost: options.inspectorTCPHost,
+          inspectorTCPPort: options.inspectorTCPPort
+        )
+        do {
+          try Task.checkCancellation()
+          if options.once {
+            let result = try await Subprocess.run(
+              .path(FilePath(binary)), arguments: Arguments(launchArgs), environment: environment,
+              workingDirectory: FilePath(options.packagePath),
+              platformOptions: DevRunner.makeGracefulPlatformOptions(),
+              input: .none, output: .currentStandardOutput, error: .currentStandardError
+            )
+            return .success(DevRunner.exitCode(from: result.terminationStatus))
+          }
           let result = try await Subprocess.run(
             .path(FilePath(binary)), arguments: Arguments(launchArgs), environment: environment,
             workingDirectory: FilePath(options.packagePath),
             platformOptions: DevRunner.makeGracefulPlatformOptions(),
-            input: .none, output: .currentStandardOutput, error: .currentStandardError
-          )
+            input: .none, output: .sequence, error: .sequence
+          ) { execution in
+            await DevRunner.forwardChildOutput(execution, packagePath: options.packagePath)
+          }
           return .success(DevRunner.exitCode(from: result.terminationStatus))
+        } catch {
+          return .failure(
+            .commandFailed(
+              command: binary, status: "launch-error", stderr: String(describing: error))
+          )
         }
-        let result = try await Subprocess.run(
-          .path(FilePath(binary)), arguments: Arguments(launchArgs), environment: environment,
-          workingDirectory: FilePath(options.packagePath),
-          platformOptions: DevRunner.makeGracefulPlatformOptions(),
-          input: .none, output: .sequence, error: .sequence
-        ) { execution in
-          await DevRunner.forwardChildOutput(execution, packagePath: options.packagePath)
-        }
-        return .success(DevRunner.exitCode(from: result.terminationStatus))
-      } catch {
+      #else
         return .failure(
-          .commandFailed(command: binary, status: "launch-error", stderr: String(describing: error))
+          .commandFailed(
+            command: binary, status: "unsupported",
+            stderr: "Subprocess is unavailable on this platform")
         )
-      }
+      #endif
     }
   }
 
-  private static func forwardChildOutput(
-    _ execution: Execution<NoInput, SequenceOutput, SequenceOutput>,
-    packagePath: String
-  ) async {
-    let log = DevLogBatch(packagePath: packagePath)
-    await log.withPeriodicFlush {
-      await withDiscardingTaskGroup { group in
-        group.addTask {
-          do {
-            for try await chunk in execution.standardOutput {
-              DevStreamIO.writeStdout(chunk)
-              log.append(chunk.bytes)
-            }
-          } catch {}
-        }
-        group.addTask {
-          do {
-            for try await chunk in execution.standardError {
-              DevStreamIO.writeStderr(chunk)
-              log.append(chunk.bytes)
-            }
-          } catch {}
+  #if canImport(Subprocess)
+    private static func forwardChildOutput(
+      _ execution: Execution<NoInput, SequenceOutput, SequenceOutput>,
+      packagePath: String
+    ) async {
+      let log = DevLogBatch(packagePath: packagePath)
+      await log.withPeriodicFlush {
+        await withDiscardingTaskGroup { group in
+          group.addTask {
+            do {
+              for try await chunk in execution.standardOutput {
+                DevStreamIO.writeStdout(chunk)
+                log.append(chunk.bytes)
+              }
+            } catch {}
+          }
+          group.addTask {
+            do {
+              for try await chunk in execution.standardError {
+                DevStreamIO.writeStderr(chunk)
+                log.append(chunk.bytes)
+              }
+            } catch {}
+          }
         }
       }
     }
-  }
+  #endif
 }

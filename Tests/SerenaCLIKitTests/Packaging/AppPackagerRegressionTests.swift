@@ -1,9 +1,12 @@
 import SerenaCore
 import SerenaRender
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
+
+#if canImport(Subprocess)
+  import Subprocess
+#endif
 
 #if canImport(Darwin)
   import Darwin

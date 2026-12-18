@@ -1,4 +1,5 @@
 /* Static ABI assertions for header-only CSDL3 SwiftPM target. */
+#include <stdint.h>
 #include "include/csdl3.h"
 
 _Static_assert(sizeof(SerenaSDLEvent) == 128, "SDL_Event must be 128 bytes");
@@ -22,12 +23,21 @@ _Static_assert(sizeof(SerenaSDLPinchFingerEvent) == 24, "SDL_PinchFingerEvent si
 _Static_assert(offsetof(SerenaSDLPinchFingerEvent, scale) == 16, "pinch scale offset");
 _Static_assert(offsetof(SerenaSDLPinchFingerEvent, windowID) == 20, "pinch windowID offset");
 _Static_assert(offsetof(SerenaSDLUserEvent, code) == 20, "SDL_UserEvent.code offset");
+#if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(SerenaSDLDropEvent) == 48, "SDL_DropEvent must be 48 bytes");
 _Static_assert(offsetof(SerenaSDLDropEvent, windowID) == 16, "SDL_DropEvent.windowID offset");
 _Static_assert(offsetof(SerenaSDLDropEvent, x) == 20, "SDL_DropEvent.x offset");
 _Static_assert(offsetof(SerenaSDLDropEvent, y) == 24, "SDL_DropEvent.y offset");
 _Static_assert(offsetof(SerenaSDLDropEvent, source) == 32, "SDL_DropEvent.source offset");
 _Static_assert(offsetof(SerenaSDLDropEvent, data) == 40, "SDL_DropEvent.data offset");
+#else
+_Static_assert(sizeof(SerenaSDLDropEvent) == 40, "SDL_DropEvent must be 40 bytes on 32-bit");
+_Static_assert(offsetof(SerenaSDLDropEvent, windowID) == 16, "SDL_DropEvent.windowID offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, x) == 20, "SDL_DropEvent.x offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, y) == 24, "SDL_DropEvent.y offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, source) == 28, "SDL_DropEvent.source offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, data) == 32, "SDL_DropEvent.data offset");
+#endif
 _Static_assert(sizeof(SerenaSDLRect) == 16, "SDL_Rect must be 16 bytes");
 
 int serena_csdl3_header_abi_marker(void) {

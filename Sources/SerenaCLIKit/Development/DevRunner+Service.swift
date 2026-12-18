@@ -3,8 +3,11 @@ private import SerenaCore
 private import SerenaFileWatching
 private import SerenaInspector
 internal import ServiceLifecycle
-internal import Subprocess
 internal import Synchronization
+
+#if canImport(Subprocess)
+  internal import Subprocess
+#endif
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -14,7 +17,7 @@ internal import Synchronization
 
 #if os(Windows)
   private import WinSDK
-#else
+#elseif !os(WASI)
   internal import SystemPackage
   #if canImport(Darwin)
     private import Darwin
@@ -241,42 +244,44 @@ extension DevRunner {
     return (buildArgs, showPathArgs)
   }
 
-  internal static func childEnvironment(
-    inspectorSocketPath: String,
-    inspectorTCPHost: String?,
-    inspectorTCPPort: Int?
-  ) -> Environment {
-    var updates: [Environment.Key: String?] = [
-      Environment.Key(stringLiteral: "SERENA_INSPECTOR_SOCK"): inspectorSocketPath
-    ]
-    if let tcpPort = inspectorTCPPort {
-      let endpoint = InspectorServer.formatLoopbackEndpoint(
-        host: inspectorTCPHost ?? "127.0.0.1",
-        port: tcpPort
-      )
-      updates[Environment.Key(stringLiteral: "SERENA_INSPECTOR_TCP")] = endpoint
+  #if canImport(Subprocess)
+    internal static func childEnvironment(
+      inspectorSocketPath: String,
+      inspectorTCPHost: String?,
+      inspectorTCPPort: Int?
+    ) -> Environment {
+      var updates: [Environment.Key: String?] = [
+        Environment.Key(stringLiteral: "SERENA_INSPECTOR_SOCK"): inspectorSocketPath
+      ]
+      if let tcpPort = inspectorTCPPort {
+        let endpoint = InspectorServer.formatLoopbackEndpoint(
+          host: inspectorTCPHost ?? "127.0.0.1",
+          port: tcpPort
+        )
+        updates[Environment.Key(stringLiteral: "SERENA_INSPECTOR_TCP")] = endpoint
+      }
+      return Environment.inherit.updating(updates)
     }
-    return Environment.inherit.updating(updates)
-  }
 
-  internal static func makeGracefulPlatformOptions() -> PlatformOptions {
-    var platform = PlatformOptions()
-    platform.teardownSequence = [
-      .gracefulShutDown(allowedDurationToNextStep: .seconds(3))
-    ]
-    return platform
-  }
-
-  internal static func exitCode(from status: TerminationStatus) -> Int32 {
-    switch status {
-    case .exited(let code):
-      return Int32(truncatingIfNeeded: code)
-    #if !os(Windows)
-      case .signaled(let signal):
-        return 128 + Int32(truncatingIfNeeded: signal)
-    #endif
+    internal static func makeGracefulPlatformOptions() -> PlatformOptions {
+      var platform = PlatformOptions()
+      platform.teardownSequence = [
+        .gracefulShutDown(allowedDurationToNextStep: .seconds(3))
+      ]
+      return platform
     }
-  }
+
+    internal static func exitCode(from status: TerminationStatus) -> Int32 {
+      switch status {
+      case .exited(let code):
+        return Int32(truncatingIfNeeded: code)
+      #if !os(Windows)
+        case .signaled(let signal):
+          return 128 + Int32(truncatingIfNeeded: signal)
+      #endif
+      }
+    }
+  #endif
 
   /// Watches `roots` using either `NativeFileWatcher` (`.native`) or timed scanning (`.poll`),
   /// classifying `tokens.json` updates in place and returning the snapshot on `.swift` edits.
@@ -470,23 +475,25 @@ internal final class DevRunnerService: Service, Sendable {
 /// Cross-platform zero-copy child stdout/stderr passthrough writer for `DevRunner`.
 @safe
 internal enum DevStreamIO {
-  internal static func writeStdout(_ chunk: SubprocessOutputSequence.Buffer) {
-    #if os(Windows)
-      Self.writeWindowsSpan(chunk.bytes, stdHandle: STD_OUTPUT_HANDLE)
-    #else
-      Self.writeSpan(chunk.bytes, to: .standardOutput)
-    #endif
-  }
+  #if canImport(Subprocess)
+    internal static func writeStdout(_ chunk: SubprocessOutputSequence.Buffer) {
+      #if os(Windows)
+        Self.writeWindowsSpan(chunk.bytes, stdHandle: STD_OUTPUT_HANDLE)
+      #else
+        Self.writeSpan(chunk.bytes, to: .standardOutput)
+      #endif
+    }
 
-  internal static func writeStderr(_ chunk: SubprocessOutputSequence.Buffer) {
-    #if os(Windows)
-      Self.writeWindowsSpan(chunk.bytes, stdHandle: STD_ERROR_HANDLE)
-    #else
-      Self.writeSpan(chunk.bytes, to: .standardError)
-    #endif
-  }
+    internal static func writeStderr(_ chunk: SubprocessOutputSequence.Buffer) {
+      #if os(Windows)
+        Self.writeWindowsSpan(chunk.bytes, stdHandle: STD_ERROR_HANDLE)
+      #else
+        Self.writeSpan(chunk.bytes, to: .standardError)
+      #endif
+    }
+  #endif
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     /// A broken output pipe must not stop either child stream or change signal disposition.
     internal static func writeSpan(_ span: RawSpan, to fd: FileDescriptor) {
       guard span.byteCount > 0 else { return }
@@ -518,7 +525,7 @@ internal enum DevStreamIO {
         #endif
       }
     }
-  #else
+  #elseif os(Windows)
     private static func writeWindowsSpan(_ span: RawSpan, stdHandle: DWORD) {
       let byteCount = span.byteCount
       guard byteCount > 0 else { return }

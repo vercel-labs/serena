@@ -1,11 +1,13 @@
 private import SerenaCore
 private import SerenaInspector
-private import Subprocess
 
-#if canImport(System)
-  private import System
-#else
-  private import SystemPackage
+#if canImport(Subprocess)
+  private import Subprocess
+  #if canImport(System)
+    private import System
+  #else
+    private import SystemPackage
+  #endif
 #endif
 
 extension Doctor {
@@ -153,27 +155,33 @@ enum DoctorProbe: Sendable {
   private static func execute(_ name: String, _ arguments: [String], in directory: String?) async
     -> Self
   {
-    var platform = PlatformOptions()
-    #if os(Windows)
-      platform.createProcessGroup = true
+    #if canImport(Subprocess)
+      var platform = PlatformOptions()
+      #if os(Windows)
+        platform.createProcessGroup = true
+      #else
+        platform.processGroupID = 0
+      #endif
+      platform.teardownSequence = [
+        .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .milliseconds(250))
+      ]
+      do {
+        try Task.checkCancellation()
+        let result = try await Subprocess.run(
+          .name(name), arguments: Arguments(arguments),
+          workingDirectory: directory.map { FilePath($0) },
+          platformOptions: platform,
+          output: .string(limit: PackageCommandRunner.defaultOutputLimit),
+          error: .discarded
+        )
+        return result.terminationStatus.isSuccess ? .success(result.standardOutput) : .failed
+      } catch {
+        return .failed
+      }
     #else
-      platform.processGroupID = 0
-    #endif
-    platform.teardownSequence = [
-      .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .milliseconds(250))
-    ]
-    do {
-      try Task.checkCancellation()
-      let result = try await Subprocess.run(
-        .name(name), arguments: Arguments(arguments),
-        workingDirectory: directory.map { FilePath($0) },
-        platformOptions: platform, output: .string(limit: PackageCommandRunner.defaultOutputLimit),
-        error: .discarded
-      )
-      return result.terminationStatus.isSuccess ? .success(result.standardOutput) : .failed
-    } catch {
+      _ = (name, arguments, directory)
       return .failed
-    }
+    #endif
   }
 }
 

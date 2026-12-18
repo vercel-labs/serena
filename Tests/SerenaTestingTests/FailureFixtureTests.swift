@@ -133,92 +133,100 @@ struct FailureFixtureTests {
     #expect(contents == ["fixture.json"])
   }
 
-  @Test("A fresh process reproduces a real click, tree, pixels and trace with explicit exports")
-  @AppActor
-  func deterministicReplay() async throws {
-    let files = try FixtureFiles()
-    defer { files.clean() }
-    let probe = try await HeadlessSession(width: 200, height: 150, scale: 2) { FixtureCounter() }
-    let layout = try #require(try await probe.explainLayout(key: "increment"))
-    let x = layout.finalRect.x + layout.finalRect.width * 0.5
-    let y = layout.finalRect.y + layout.finalRect.height * 0.5
-    let input = """
-      [{"at":0,"action":"click","x":\(x),"y":\(y)}]
-      """
-    try POSIXFileIO.writeUTF8(input, to: files.script)
-    let initial = try await probe.snapPNG()
-    let flags = ["--size", "200x150", "--scale", "2", "--theme", "light", "--fps", "30"]
-    let captured = try await SerenaAppRunner.run(
-      FixtureApp.self,
-      arguments: files.record + flags + [
-        "--settle", "--at", "0.1", "--tree", files.path("a.json"),
-        "--snap", files.path("a.png"), "--trace", files.path("a.jsonl"),
-      ]
+  #if !os(WASI)
+    @Test(
+      "A fresh process reproduces a real click, tree, pixels and trace with explicit exports"
     )
-    try FileManager.default.removeItem(atPath: files.script)
-    let arguments =
-      files.replay + [
-        "--tree", files.path("b.json"), "--snap", files.path("b.png"), "--trace",
-        files.path("b.jsonl"),
-      ]
-    try await #require(processExitsWith: .success) { [arguments = arguments as [String]] in
-      _ = try await SerenaAppRunner.run(FixtureApp.self, arguments: arguments)
+    @AppActor
+    func deterministicReplay() async throws {
+      let files = try FixtureFiles()
+      defer { files.clean() }
+      let probe = try await HeadlessSession(width: 200, height: 150, scale: 2) { FixtureCounter() }
+      let layout = try #require(try await probe.explainLayout(key: "increment"))
+      let x = layout.finalRect.x + layout.finalRect.width * 0.5
+      let y = layout.finalRect.y + layout.finalRect.height * 0.5
+      let input = """
+        [{"at":0,"action":"click","x":\(x),"y":\(y)}]
+        """
+      try POSIXFileIO.writeUTF8(input, to: files.script)
+      let initial = try await probe.snapPNG()
+      let flags = ["--size", "200x150", "--scale", "2", "--theme", "light", "--fps", "30"]
+      let captured = try await SerenaAppRunner.run(
+        FixtureApp.self,
+        arguments: files.record + flags + [
+          "--settle", "--at", "0.1", "--tree", files.path("a.json"),
+          "--snap", files.path("a.png"), "--trace", files.path("a.jsonl"),
+        ]
+      )
+      try FileManager.default.removeItem(atPath: files.script)
+      let arguments =
+        files.replay + [
+          "--tree", files.path("b.json"), "--snap", files.path("b.png"), "--trace",
+          files.path("b.jsonl"),
+        ]
+      try await #require(processExitsWith: .success) { [arguments = arguments as [String]] in
+        _ = try await SerenaAppRunner.run(FixtureApp.self, arguments: arguments)
+      }
+      #expect(captured.traceFrameCount >= 4)
+      let trace = try POSIXFileIO.readUTF8(at: files.path("a.jsonl"))
+      #expect(try POSIXFileIO.readUTF8(at: files.path("b.jsonl")) == trace)
+      let tree = try POSIXFileIO.readUTF8(at: files.path("a.json"))
+      #expect(tree.contains("private-label-1"))
+      #expect(try POSIXFileIO.readUTF8(at: files.path("b.json")) == tree)
+      let png = try POSIXFileIO.readBytes(at: files.path("a.png"))
+      #expect(try PNGCodec.validate(png).width == 400)
+      #expect(png != initial)
+      #expect(try POSIXFileIO.readBytes(at: files.path("b.png")) == png)
+      #expect(try !POSIXFileIO.readUTF8(at: files.capture).contains("private-"))
     }
-    #expect(captured.traceFrameCount >= 4)
-    let trace = try POSIXFileIO.readUTF8(at: files.path("a.jsonl"))
-    #expect(try POSIXFileIO.readUTF8(at: files.path("b.jsonl")) == trace)
-    let tree = try POSIXFileIO.readUTF8(at: files.path("a.json"))
-    #expect(tree.contains("private-label-1"))
-    #expect(try POSIXFileIO.readUTF8(at: files.path("b.json")) == tree)
-    let png = try POSIXFileIO.readBytes(at: files.path("a.png"))
-    #expect(try PNGCodec.validate(png).width == 400)
-    #expect(png != initial)
-    #expect(try POSIXFileIO.readBytes(at: files.path("b.png")) == png)
-    #expect(try !POSIXFileIO.readUTF8(at: files.capture).contains("private-"))
-  }
 
-  @Test("Incremental sibling exits keep presentation order and fractional scale across processes")
-  @AppActor
-  func siblingExits() async throws {
-    let files = try FixtureFiles()
-    defer { files.clean() }
-    let probe = try await HeadlessSession(width: 180, height: 120, scale: 0.25) {
-      FixtureSiblings()
+    @Test(
+      "Incremental sibling exits keep presentation order and fractional scale across processes"
+    )
+    @AppActor
+    func siblingExits() async throws {
+      let files = try FixtureFiles()
+      defer { files.clean() }
+      let probe = try await HeadlessSession(width: 180, height: 120, scale: 0.25) {
+        FixtureSiblings()
+      }
+      let button = try #require(try await probe.explainLayout(key: "remove"))
+      let x = button.finalRect.x + button.finalRect.width * 0.5
+      let y = button.finalRect.y + button.finalRect.height * 0.5
+      try await probe.click(at: SIMD2(x, y))
+      #expect(probe.host.lastCommitKind == .delta)
+      let input = """
+        [{"action":"click","at":0,"x":\(x),"y":\(y)},{"action":"settle","at":0.05}]
+        """
+      try POSIXFileIO.writeUTF8(input, to: files.script)
+      let flags = ["--size", "180x120", "--scale", "0.25", "--trace", files.path("a.jsonl")]
+      try await Self.runSiblingScene(files.record + flags)
+      let arguments = files.replay + ["--trace", files.path("b.jsonl")]
+      try await #require(processExitsWith: .success) { [arguments = arguments as [String]] in
+        try await FailureFixtureTests.runSiblingScene(arguments)
+      }
+      let trace = try POSIXFileIO.readUTF8(at: files.path("a.jsonl"))
+      let replayed = try POSIXFileIO.readUTF8(at: files.path("b.jsonl"))
+      #expect(trace == replayed)
+      let frames = try trace.split(separator: "\n").map { try JSONValue.parse(String($0)) }
+      #expect(frames.first?["scale"]?.doubleValue == 0.25)
+      let exiting = frames.compactMap { frame in
+        frame["e"]?.arrayValue?.filter { $0["p"] == .string("exiting") }
+      }.first { !$0.isEmpty }
+      let siblings = try #require(exiting)
+      #expect(siblings.compactMap { $0["w"]?.intValue } == [40, 50, 60])
+      let removed = frames.flatMap { $0["g"]?.arrayValue ?? [] }
+      #expect(
+        Set(removed.compactMap(\.intValue)) == Set(siblings.compactMap { $0["id"]?.intValue })
+      )
     }
-    let button = try #require(try await probe.explainLayout(key: "remove"))
-    let x = button.finalRect.x + button.finalRect.width * 0.5
-    let y = button.finalRect.y + button.finalRect.height * 0.5
-    try await probe.click(at: SIMD2(x, y))
-    #expect(probe.host.lastCommitKind == .delta)
-    let input = """
-      [{"action":"click","at":0,"x":\(x),"y":\(y)},{"action":"settle","at":0.05}]
-      """
-    try POSIXFileIO.writeUTF8(input, to: files.script)
-    let flags = ["--size", "180x120", "--scale", "0.25", "--trace", files.path("a.jsonl")]
-    try await Self.runSiblingScene(files.record + flags)
-    let arguments = files.replay + ["--trace", files.path("b.jsonl")]
-    try await #require(processExitsWith: .success) { [arguments = arguments as [String]] in
-      try await FailureFixtureTests.runSiblingScene(arguments)
-    }
-    let trace = try POSIXFileIO.readUTF8(at: files.path("a.jsonl"))
-    let replayed = try POSIXFileIO.readUTF8(at: files.path("b.jsonl"))
-    #expect(trace == replayed)
-    let frames = try trace.split(separator: "\n").map { try JSONValue.parse(String($0)) }
-    #expect(frames.first?["scale"]?.doubleValue == 0.25)
-    let exiting = frames.compactMap { frame in
-      frame["e"]?.arrayValue?.filter { $0["p"] == .string("exiting") }
-    }.first { !$0.isEmpty }
-    let siblings = try #require(exiting)
-    #expect(siblings.compactMap { $0["w"]?.intValue } == [40, 50, 60])
-    let removed = frames.flatMap { $0["g"]?.arrayValue ?? [] }
-    #expect(Set(removed.compactMap(\.intValue)) == Set(siblings.compactMap { $0["id"]?.intValue }))
-  }
 
-  private static func runSiblingScene(_ arguments: [String]) async throws {
-    _ = try await SerenaAppRunner.run(
-      sceneName: "counter", arguments: arguments, dropExecutableName: false
-    ) { FixtureSiblings() }
-  }
+    private static func runSiblingScene(_ arguments: [String]) async throws {
+      _ = try await SerenaAppRunner.run(
+        sceneName: "counter", arguments: arguments, dropExecutableName: false
+      ) { FixtureSiblings() }
+    }
+  #endif
 
   @Test("Unsafe actions, unknown actions and invalid settings fail without exporting anything")
   @AppActor

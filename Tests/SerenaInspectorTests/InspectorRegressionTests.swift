@@ -293,34 +293,36 @@ struct InspectorRegressionTests {
       _ = try InspectorThemePatcher.parse(["accent": .string(hugeHex)])
     }
 
-    // 3. Blocker 6: InspectorServer normalizes [::1] before binding and serves loopback IPv6
-    // (when the host kernel/container enables IPv6 loopback).
-    let server = InspectorServer(
-      transport: .loopbackTCP(host: "[::1]", port: 0),
-      target: PingEchoTarget()
-    )
-    let task = Task { try await server.run() }
-    defer { task.cancel() }
-    do {
-      _ = try await server.waitUntilListening()
-    } catch {
-      let detail = String(describing: error)
-      if detail.contains("Address family") || detail.contains("not supported")
-        || detail.contains("EAFNOSUPPORT") || detail.contains("EADDRNOTAVAIL")
-      {
-        return
+    #if canImport(NIOPosix)
+      // 3. Blocker 6: InspectorServer normalizes [::1] before binding and serves loopback IPv6
+      // (when the host kernel/container enables IPv6 loopback).
+      let server = InspectorServer(
+        transport: .loopbackTCP(host: "[::1]", port: 0),
+        target: PingEchoTarget()
+      )
+      let task = Task { try await server.run() }
+      defer { task.cancel() }
+      do {
+        _ = try await server.waitUntilListening()
+      } catch {
+        let detail = String(describing: error)
+        if detail.contains("Address family") || detail.contains("not supported")
+          || detail.contains("EAFNOSUPPORT") || detail.contains("EADDRNOTAVAIL")
+        {
+          return
+        }
+        throw error
       }
-      throw error
-    }
-    let port = try #require(server.boundPort)
-    let client = try await InspectorClient.connect(
-      to: .loopbackTCP(host: "[::1]", port: port)
-    )
-    let pong = try await client.call(method: "inspector.ping", params: .object([:]))
-    #expect(pong["ok"]?.boolValue == true)
-    await client.close()
-    task.cancel()
-    _ = try? await task.value
+      let port = try #require(server.boundPort)
+      let client = try await InspectorClient.connect(
+        to: .loopbackTCP(host: "[::1]", port: port)
+      )
+      let pong = try await client.call(method: "inspector.ping", params: .object([:]))
+      #expect(pong["ok"]?.boolValue == true)
+      await client.close()
+      task.cancel()
+      _ = try? await task.value
+    #endif
   }
 
   private func expectInvalidParams(_ op: () async throws -> Void) async {

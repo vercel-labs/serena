@@ -20,6 +20,10 @@ on the first build. The default build fetches SDL3 and AccessKit on macOS and ad
 `wgpu-native` on Linux and Windows. See the [packaging guide](Sources/Serena/Serena.docc/PackagingAndDistribution.md)
 for macOS WebGPU tests, cross-compilation and headless builds without native downloads.
 
+For experimental headless WebAssembly builds, see the
+[WASI SDK and stack settings](research/wasm-support.md#executable-verification).
+Swift's default Wasm stack is too small for deep view trees.
+
 | Desktop target | Default renderer and window requirements | CI coverage and limits |
 | --- | --- | --- |
 | macOS 27.0+ | Metal, macOS 27 SDK | Automatic builds and tests with Swift 6.4.4 on Xcode 27, including Metal and WebGPU tests |

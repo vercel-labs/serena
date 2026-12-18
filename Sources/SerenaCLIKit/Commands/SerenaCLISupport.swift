@@ -39,7 +39,7 @@ package struct SerenaGlobalOptions: ParsableArguments, Sendable {
 /// Cross-platform graceful shutdown signal defaults for `ServiceGroup`.
 internal enum LifecycleSignals {
   internal static var gracefulShutdown: [UnixSignal] {
-    #if os(Windows)
+    #if os(Windows) || os(WASI)
       []
     #else
       [.sigint, .sigterm]

@@ -128,7 +128,7 @@ struct ASCIIURLAndProcessMetricsTests {
   @Test("ProcessMetrics.residentBytes reports live positive process RSS")
   func processMetricsResidentBytes() {
     let rss = ProcessMetrics.residentBytes()
-    #if os(macOS) || os(Linux) || os(Windows)
+    #if os(macOS) || os(Linux) || os(Windows) || os(WASI)
       #expect(rss > 0)
     #else
       #expect(rss >= 0)

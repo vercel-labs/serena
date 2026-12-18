@@ -1,6 +1,9 @@
 private import SerenaCore
 package import SerenaHostSPI
-private import Subprocess
+
+#if canImport(Subprocess)
+  private import Subprocess
+#endif
 
 #if os(macOS)
   internal import SerenaMacShell
@@ -251,7 +254,12 @@ package final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
   }
 
   private static func isToolAvailable(_ name: String) async -> Bool {
-    (try? await Executable.name(name).resolveExecutablePath(in: .inherit)) != nil
+    #if canImport(Subprocess)
+      (try? await Executable.name(name).resolveExecutablePath(in: .inherit)) != nil
+    #else
+      _ = name
+      return false
+    #endif
   }
 
   private static func runTool(
@@ -259,37 +267,42 @@ package final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
     arguments: [String],
     separator: String?
   ) async -> FileDialogResult {
-    do {
-      let result = try await Subprocess.run(
-        Executable.name(tool),
-        arguments: Arguments(arguments),
-        output: .bytes(limit: maxOutputBytes),
-        error: .string(limit: 65_536)
-      )
-      var exitCode: Int32?
-      var signal: Int32?
-      switch result.terminationStatus {
-      case .exited(let code): exitCode = Int32(truncatingIfNeeded: code)
-      #if !os(Windows)
-        case .signaled(let sig): signal = Int32(sig)
-      #endif
+    #if canImport(Subprocess)
+      do {
+        let result = try await Subprocess.run(
+          Executable.name(tool),
+          arguments: Arguments(arguments),
+          output: .bytes(limit: maxOutputBytes),
+          error: .string(limit: 65_536)
+        )
+        var exitCode: Int32?
+        var signal: Int32?
+        switch result.terminationStatus {
+        case .exited(let code): exitCode = Int32(truncatingIfNeeded: code)
+        #if !os(Windows)
+          case .signaled(let sig): signal = Int32(sig)
+        #endif
+        }
+        let stdout: String
+        if signal != nil {
+          stdout = ""
+        } else if let valid = String(validating: result.standardOutput, as: UTF8.self) {
+          stdout = valid
+        } else {
+          return .unavailable("\(tool) returned invalid UTF-8 output")
+        }
+        return classifyToolResult(
+          tool: tool, exitCode: exitCode, signal: signal, stdout: stdout,
+          stderr: result.standardError, separator: separator
+        )
+      } catch {
+        let detail = sanitizeErrorDetail("\(error)")
+        return .unavailable("Failed to launch \(tool)\(detail.isEmpty ? "" : ": \(detail)")")
       }
-      let stdout: String
-      if signal != nil {
-        stdout = ""
-      } else if let valid = String(validating: result.standardOutput, as: UTF8.self) {
-        stdout = valid
-      } else {
-        return .unavailable("\(tool) returned invalid UTF-8 output")
-      }
-      return classifyToolResult(
-        tool: tool, exitCode: exitCode, signal: signal, stdout: stdout,
-        stderr: result.standardError, separator: separator
-      )
-    } catch {
-      let detail = sanitizeErrorDetail("\(error)")
-      return .unavailable("Failed to launch \(tool)\(detail.isEmpty ? "" : ": \(detail)")")
-    }
+    #else
+      _ = (arguments, separator)
+      return .unavailable("\(tool) is unavailable on this platform")
+    #endif
   }
 }
 

@@ -176,7 +176,7 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
     _ children: [SemanticNodeID],
     into flatChildren: inout [SemanticNodeID]
   ) -> AccessKitIndexRange {
-    let limit = Int(UInt32.max)
+    let limit = Int(clamping: UInt32.max)
     guard flatChildren.count <= limit,
       children.count <= limit - flatChildren.count,
       let start = UInt32(exactly: flatChildren.count),
@@ -220,7 +220,7 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
     customActionNames: inout [String]
   ) -> AccessKitActionMask {
     var mask: AccessKitActionMask = []
-    let maxActions = Int(UInt32.max)
+    let maxActions = Int(clamping: UInt32.max)
     for action in actions {
       switch action {
       case .press: mask.insert(.press)

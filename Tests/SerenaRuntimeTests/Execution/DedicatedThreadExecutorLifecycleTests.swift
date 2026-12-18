@@ -2,6 +2,12 @@ import Testing
 
 @testable import SerenaRuntime
 
+#if os(WASI)
+  private let isWASI = true
+#else
+  private let isWASI = false
+#endif
+
 @Suite("Dedicated worker lifecycle")
 struct DedicatedThreadExecutorLifecycleTests {
   @Test("Stop before startup still publishes the ID and drains on the worker before handoff")
@@ -38,7 +44,10 @@ struct DedicatedThreadExecutorLifecycleTests {
     }
   }
 
-  @Test("Immediate stop without a startup handshake retains the OS thread ID")
+  @Test(
+    "Immediate stop without a startup handshake retains the OS thread ID",
+    .enabled(if: !isWASI)
+  )
   func immediateStop() {
     for _ in 0..<16 {
       let executor = DedicatedThreadExecutor(name: "serena.early")

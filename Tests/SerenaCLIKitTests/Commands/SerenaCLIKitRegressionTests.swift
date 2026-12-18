@@ -9,14 +9,7 @@ import SerenaRender
 import SerenaRuntime
 import SerenaTesting
 import SerenaUI
-import Subprocess
 import Testing
-
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
-#endif
 
 #if canImport(Darwin)
   import Darwin

@@ -273,20 +273,28 @@ extension ICCProfileParser {
       throw .invalidHeader("Invalid WebP RIFF header")
     }
     var pos = 12
-    while pos + 8 <= bytes.count {
+    while bytes.count - pos >= 8 {
       let fourCC = readUInt32BE(bytes, at: pos)
-      let size = Int(
+      let rawSize =
         UInt32(bytes[pos + 4]) | (UInt32(bytes[pos + 5]) << 8)
-          | (UInt32(bytes[pos + 6]) << 16) | (UInt32(bytes[pos + 7]) << 24)
-      )
+        | (UInt32(bytes[pos + 6]) << 16) | (UInt32(bytes[pos + 7]) << 24)
+      guard let size = Int(exactly: rawSize) else {
+        throw .corruptData("Truncated WebP RIFF chunk")
+      }
       let payloadStart = pos + 8
-      guard size >= 0 && payloadStart + size <= bytes.count else {
+      let (payloadEnd, ovEnd) = payloadStart.addingReportingOverflow(size)
+      guard !ovEnd && payloadEnd <= bytes.count else {
         throw .corruptData("Truncated WebP RIFF chunk")
       }
       if fourCC == 0x4943_4350 {  // 'ICCP'
-        return try parseICC(Array(bytes[payloadStart..<(payloadStart + size)]))
+        return try parseICC(Array(bytes[payloadStart..<payloadEnd]))
       }
-      pos = payloadStart + size + (size & 1)
+      let (paddedSize, ovPad) = size.addingReportingOverflow(size & 1)
+      let (nextPos, ovNext) = payloadStart.addingReportingOverflow(paddedSize)
+      guard !ovPad && !ovNext else {
+        throw .corruptData("Truncated WebP RIFF chunk")
+      }
+      pos = nextPos
     }
     return nil
   }
@@ -347,7 +355,9 @@ extension ICCProfileParser {
     guard entry.size >= 12 else { throw .corruptData("Truncated ICC TRC tag") }
     let sig = readUInt32BE(bytes, at: entry.offset)
     if sig == 0x6375_7276 {  // 'curv'
-      let count = Int(readUInt32BE(bytes, at: entry.offset + 8))
+      guard let count = Int(exactly: readUInt32BE(bytes, at: entry.offset + 8)) else {
+        throw .corruptData("Invalid ICC curv LUT size")
+      }
       if count == 0 { return .linear }
       if count == 1 {
         guard entry.size >= 14 else { throw .corruptData("Truncated ICC curv gamma") }

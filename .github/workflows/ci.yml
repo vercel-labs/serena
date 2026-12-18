@@ -244,6 +244,28 @@ jobs:
           swift test -debug-info-format none --package-path Macros --scratch-path /tmp/serena-macros-test
           rm -rf /tmp/serena-macros-test
 
+  wasm:
+    name: WebAssembly (Swift 6.4.4 WASI + WasmKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: swift:6.4.4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-swift
+
+      - name: Install Swift 6.4.4 WebAssembly SDK
+        run: |
+          swift sdk install \
+            https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
+          swift sdk list
+
+      - name: Build Serena and Macros for wasm32-unknown-wasip1 and run WasmKit tests
+        env:
+          SERENA_WASM_NO_DEBUG_INFO: "1"
+        run: bash scripts/check-wasm.sh
+
   macos:
     name: macOS (Xcode 27 / Swift 6.4.4 + SerenaMetal + BundledWGPU)
     runs-on: xcode-27

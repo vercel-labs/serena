@@ -85,45 +85,49 @@ struct RichTextAndVariableFontSpikeTests {
     }
   }
 
-  @Test("Live registrations reach existing layouts, new text systems and off-thread measurements")
-  func registry() async throws {
-    // Font registrations persist for the life of the process and invalidate every live host.
-    try await #require(processExitsWith: .success) {
-      try await Self().verifyRegistry()
+  #if !os(WASI)
+    @Test(
+      "Live registrations reach existing layouts, new text systems and off-thread measurements"
+    )
+    func registry() async throws {
+      // Font registrations persist for the life of the process and invalidate every live host.
+      try await #require(processExitsWith: .success) {
+        try await Self().verifyRegistry()
+      }
     }
-  }
 
-  private func verifyRegistry() async throws {
-    var existing = TextSystem(fontResolutionPolicy: .asyncNonBlocking)
-    let phrase = "A sample"
-    let alias = "Serena Geist Spike"
-    let style = TextStyle(fontFamily: alias, weight: .medium)
-    let measurer = TextMeasurer()
-    let original = existing.layout(text: phrase, style: style)
-    let unregistered = measurer.measure(phrase, style: style)
-    let generation = FontRegistry.generation
-    final class Signal: Sendable { let notified = Atomic<Bool>(false) }
-    let signal = Signal()
-    let observer = FontRegistry.observe {
-      signal.notified.store(FontRegistry.generation > generation, ordering: .releasing)
+    private func verifyRegistry() async throws {
+      var existing = TextSystem(fontResolutionPolicy: .asyncNonBlocking)
+      let phrase = "A sample"
+      let alias = "Serena Geist Spike"
+      let style = TextStyle(fontFamily: alias, weight: .medium)
+      let measurer = TextMeasurer()
+      let original = existing.layout(text: phrase, style: style)
+      let unregistered = measurer.measure(phrase, style: style)
+      let generation = FontRegistry.generation
+      final class Signal: Sendable { let notified = Atomic<Bool>(false) }
+      let signal = Signal()
+      let observer = FontRegistry.observe {
+        signal.notified.store(FontRegistry.generation > generation, ordering: .releasing)
+      }
+      defer { withExtendedLifetime(observer) {} }
+      let data = try Data(contentsOf: url("Geist"))
+      #expect(try FontRegistry.register(data: data, name: alias) == alias)
+      let notified = signal.notified.load(ordering: .acquiring)
+      #expect(notified)
+      #expect(FontRegistry.generation > generation)
+      let registered = existing.layout(text: phrase, style: style)
+      #expect(registered.width != original.width)
+      let late = await Task.detached { measurer.measure(phrase, style: style) }.value
+      #expect(late.width != unregistered.width)
+      #expect(late.width == registered.width)
+      let family = try FontRegistry.register(url: url("Geist-Italic"))
+      var fresh = TextSystem(fontResolutionPolicy: .asyncNonBlocking)
+      let italic = TextStyle(fontFamily: family, style: .italic)
+      #expect(fresh.resolveFont(for: italic).fontStyle == .italic)
+      #expect(fresh.layout(text: phrase, style: style).width == registered.width)
+      #expect(fresh.drainPendingSystemFontLoads().isEmpty)
+      #expect(throws: (any Error).self) { try FontRegistry.register(data: Data([1, 2, 3])) }
     }
-    defer { withExtendedLifetime(observer) {} }
-    let data = try Data(contentsOf: url("Geist"))
-    #expect(try FontRegistry.register(data: data, name: alias) == alias)
-    let notified = signal.notified.load(ordering: .acquiring)
-    #expect(notified)
-    #expect(FontRegistry.generation > generation)
-    let registered = existing.layout(text: phrase, style: style)
-    #expect(registered.width != original.width)
-    let late = await Task.detached { measurer.measure(phrase, style: style) }.value
-    #expect(late.width != unregistered.width)
-    #expect(late.width == registered.width)
-    let family = try FontRegistry.register(url: url("Geist-Italic"))
-    var fresh = TextSystem(fontResolutionPolicy: .asyncNonBlocking)
-    let italic = TextStyle(fontFamily: family, style: .italic)
-    #expect(fresh.resolveFont(for: italic).fontStyle == .italic)
-    #expect(fresh.layout(text: phrase, style: style).width == registered.width)
-    #expect(fresh.drainPendingSystemFontLoads().isEmpty)
-    #expect(throws: (any Error).self) { try FontRegistry.register(data: Data([1, 2, 3])) }
-  }
+  #endif
 }

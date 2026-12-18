@@ -1,14 +1,16 @@
 import SerenaCore
 import SerenaRender
-import Subprocess
 import Testing
 
 @testable import SerenaCLIKit
 
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
+#if canImport(Subprocess)
+  import Subprocess
+  #if canImport(System)
+    import System
+  #else
+    import SystemPackage
+  #endif
 #endif
 
 @safe
@@ -32,34 +34,36 @@ private enum PackagerTestSupport {
     try? PackageFileSystem.removeItemIfExists(at: path)
   }
 
-  static func resolveCCompiler() async throws -> FilePath {
-    if let clang = try? await Executable.name("clang").resolveExecutablePath(in: .inherit) {
-      return clang
-    }
-    return try await Executable.name("cc").resolveExecutablePath(in: .inherit)
-  }
-
-  static func compileHelloBinary(in directory: String, name: String) async throws -> String {
-    let compilerPath = try await Self.resolveCCompiler()
-    let sourcePath = "\(directory)/\(name).c"
-    let binaryPath = "\(directory)/\(name)"
-    let source = """
-      #include <stdio.h>
-      int main(void) {
-        puts("SERENA_PACKAGED_OK");
-        return 0;
+  #if canImport(Subprocess)
+    static func resolveCCompiler() async throws -> FilePath {
+      if let clang = try? await Executable.name("clang").resolveExecutablePath(in: .inherit) {
+        return clang
       }
-      """
-    try POSIXFileIO.writeUTF8(source, to: sourcePath)
-    let build = try await Subprocess.run(
-      .path(compilerPath),
-      arguments: ["-O2", "-o", binaryPath, sourcePath],
-      output: .discarded,
-      error: .string(limit: 32_768)
-    )
-    #expect(build.terminationStatus.isSuccess, "cc failed: \(build.standardError)")
-    return binaryPath
-  }
+      return try await Executable.name("cc").resolveExecutablePath(in: .inherit)
+    }
+
+    static func compileHelloBinary(in directory: String, name: String) async throws -> String {
+      let compilerPath = try await Self.resolveCCompiler()
+      let sourcePath = "\(directory)/\(name).c"
+      let binaryPath = "\(directory)/\(name)"
+      let source = """
+        #include <stdio.h>
+        int main(void) {
+          puts("SERENA_PACKAGED_OK");
+          return 0;
+        }
+        """
+      try POSIXFileIO.writeUTF8(source, to: sourcePath)
+      let build = try await Subprocess.run(
+        .path(compilerPath),
+        arguments: ["-O2", "-o", binaryPath, sourcePath],
+        output: .discarded,
+        error: .string(limit: 32_768)
+      )
+      #expect(build.terminationStatus.isSuccess, "cc failed: \(build.standardError)")
+      return binaryPath
+    }
+  #endif
 
   static func createSampleResourceBundle(in directory: String) throws {
     let bundleDir = "\(directory)/SampleAssets.bundle"
@@ -228,7 +232,7 @@ struct AppPackagerEndToEndTests {
     }
   #endif
 
-  #if !os(Windows)
+  #if !os(Windows) && canImport(Subprocess)
     @Test(
       "Linux AppDir .tar.gz staging packages AppRun, .desktop, 256x256 PNG, and executes relocated"
     )
@@ -352,81 +356,71 @@ struct AppPackagerEndToEndTests {
     #expect(copiedAsset == "serena-resource-v1")
   }
 
-  @Test("Single-binary format stages, strips, verifies, and executes cleanly")
-  func singleBinaryEndToEnd() async throws {
-    let root = try PackagerTestSupport.makeTempWorkspace(prefix: "single-bin")
-    defer { PackagerTestSupport.removeTree(root) }
-    let binDir = "\(root)/build"
-    let outDir = "\(root)/dist"
-    try PackagerTestSupport.makeDirectory(binDir)
+  #if os(Windows) || canImport(Subprocess)
+    @Test("Single-binary format stages, strips, verifies, and executes cleanly")
+    func singleBinaryEndToEnd() async throws {
+      let root = try PackagerTestSupport.makeTempWorkspace(prefix: "single-bin")
+      defer { PackagerTestSupport.removeTree(root) }
+      let binDir = "\(root)/build"
+      let outDir = "\(root)/dist"
+      try PackagerTestSupport.makeDirectory(binDir)
 
-    #if os(Windows)
-      let prebuilt = "\(binDir)/solo-app.exe"
-      try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: prebuilt)
-      let options = PackageOptions(
-        product: "solo-app",
-        format: .singleBinary,
-        outputDirectory: outDir,
-        prebuiltBinaryPath: prebuilt,
-        strip: false,
-        sign: .none,
-        verify: true
-      )
-      let result = try await AppPackager.package(options)
-      #expect(result.format == .singleBinary)
-      #expect(result.verified)
-      #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
-      #expect(try POSIXFileIO.readBytes(at: result.artifactPath) == [0x4D, 0x5A, 0x90, 0x00])
-    #else
-      let prebuilt = try await PackagerTestSupport.compileHelloBinary(in: binDir, name: "solo-app")
-      let options = PackageOptions(
-        product: "solo-app",
-        format: .singleBinary,
-        outputDirectory: outDir,
-        prebuiltBinaryPath: prebuilt,
-        strip: true,
-        verify: true
-      )
-      let result = try await AppPackager.package(options)
-      #expect(result.format == .singleBinary)
-      #expect(result.verified)
-      #expect(result.auditReport?.isPure == true)
-      #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
+      #if os(Windows)
+        let prebuilt = "\(binDir)/solo-app.exe"
+        try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: prebuilt)
+        let options = PackageOptions(
+          product: "solo-app", format: .singleBinary, outputDirectory: outDir,
+          prebuiltBinaryPath: prebuilt, strip: false, sign: .none, verify: true
+        )
+        let result = try await AppPackager.package(options)
+        #expect(result.format == .singleBinary && result.verified)
+        #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
+        #expect(try POSIXFileIO.readBytes(at: result.artifactPath) == [0x4D, 0x5A, 0x90, 0x00])
+      #else
+        let prebuilt = try await PackagerTestSupport.compileHelloBinary(
+          in: binDir, name: "solo-app"
+        )
+        let options = PackageOptions(
+          product: "solo-app", format: .singleBinary, outputDirectory: outDir,
+          prebuiltBinaryPath: prebuilt, strip: true, verify: true
+        )
+        let result = try await AppPackager.package(options)
+        #expect(result.format == .singleBinary && result.verified)
+        #expect(result.auditReport?.isPure == true)
+        #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
 
-      let run = try await Subprocess.run(
-        .path(FilePath(result.artifactPath)),
-        output: .string(limit: 8_192),
-        error: .string(limit: 8_192)
-      )
-      #expect(run.terminationStatus.isSuccess)
-      #expect(PackagerTestSupport.trimOutput(run.standardOutput) == "SERENA_PACKAGED_OK")
-    #endif
-  }
-
-  @Test("AppImage format reports clean toolNotFound when appimagetool is unavailable")
-  func appImageMissingToolError() async throws {
-    let hasTool =
-      (try? await Executable.name("appimagetool").resolveExecutablePath(in: .inherit)) != nil
-    guard !hasTool else { return }
-
-    let root = try PackagerTestSupport.makeTempWorkspace(prefix: "appimage-missing")
-    defer { PackagerTestSupport.removeTree(root) }
-    let binDir = "\(root)/build"
-    let outDir = "\(root)/dist"
-    try PackagerTestSupport.makeDirectory(binDir)
-    let fakeBin = "\(binDir)/demo-img"
-    try POSIXFileIO.writeBytes([0x7F, 0x45, 0x4C, 0x46], to: fakeBin)
-
-    let options = PackageOptions(
-      product: "demo-img",
-      format: .appImage,
-      outputDirectory: outDir,
-      prebuiltBinaryPath: fakeBin,
-      strip: false,
-      verify: false
-    )
-    await #expect(throws: PackageError.toolNotFound("appimagetool")) {
-      _ = try await AppPackager.package(options)
+        let run = try await Subprocess.run(
+          .path(FilePath(result.artifactPath)),
+          output: .string(limit: 8_192), error: .string(limit: 8_192)
+        )
+        #expect(run.terminationStatus.isSuccess)
+        #expect(PackagerTestSupport.trimOutput(run.standardOutput) == "SERENA_PACKAGED_OK")
+      #endif
     }
-  }
+  #endif
+
+  #if canImport(Subprocess)
+    @Test("AppImage format reports clean toolNotFound when appimagetool is unavailable")
+    func appImageMissingToolError() async throws {
+      let hasTool =
+        (try? await Executable.name("appimagetool").resolveExecutablePath(in: .inherit)) != nil
+      guard !hasTool else { return }
+
+      let root = try PackagerTestSupport.makeTempWorkspace(prefix: "appimage-missing")
+      defer { PackagerTestSupport.removeTree(root) }
+      let binDir = "\(root)/build"
+      let outDir = "\(root)/dist"
+      try PackagerTestSupport.makeDirectory(binDir)
+      let fakeBin = "\(binDir)/demo-img"
+      try POSIXFileIO.writeBytes([0x7F, 0x45, 0x4C, 0x46], to: fakeBin)
+
+      let options = PackageOptions(
+        product: "demo-img", format: .appImage, outputDirectory: outDir,
+        prebuiltBinaryPath: fakeBin, strip: false, verify: false
+      )
+      await #expect(throws: PackageError.toolNotFound("appimagetool")) {
+        _ = try await AppPackager.package(options)
+      }
+    }
+  #endif
 }

@@ -274,7 +274,7 @@ struct MetadataAndScenePhaseTests {
     try FileManager.default.createDirectory(atPath: symBinDir, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(
       atPath: "\(symBinDir)/serena-metadata.json",
-      withDestinationPath: realMetaPath
+      withDestinationPath: "../real-meta.json"
     )
     let resolvedSymMeta = AppMetadata.resolveDefault(
       executablePath: "\(symBinDir)/SymApp",
@@ -291,7 +291,7 @@ struct MetadataAndScenePhaseTests {
     try FileManager.default.createDirectory(atPath: symWorkspace, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(
       atPath: "\(symWorkspace)/serena.json",
-      withDestinationPath: realManifestPath
+      withDestinationPath: "../real-serena.json"
     )
     let resolvedSymManifest = AppMetadata.resolveDefault(
       executablePath: "\(root)/missing-bin/SymApp",

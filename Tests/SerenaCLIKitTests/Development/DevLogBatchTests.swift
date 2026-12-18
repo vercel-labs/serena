@@ -3,7 +3,7 @@ import Testing
 
 @testable import SerenaCLIKit
 
-#if !os(Windows)
+#if !os(Windows) && !os(WASI)
   import SystemPackage
   #if canImport(Darwin)
     import Darwin
@@ -95,13 +95,13 @@ struct DevLogBatchTests {
     let limit = DevRunner.maxDevLogBytes
     let initial = [UInt8](repeating: 0x61, count: limit - 5)
     DevRunner.appendDevLogBytes(initial, inPackagePath: root)
-    #if !os(Windows)
+    #if !os(Windows) && !os(WASI)
       let original = try FileDescriptor.open(FilePath(path), .readOnly)
       defer { try? original.close() }
     #endif
     DevRunner.appendDevLogBytes(Array("\nend\n".utf8), inPackagePath: root)
     #expect(PackageFileSystem.fileSize(at: path) == limit)
-    #if !os(Windows)
+    #if !os(Windows) && !os(WASI)
       #expect(try original.seek(offset: 0, from: .end) == Int64(limit))
     #endif
     DevRunner.appendDevLogBytes(Array("next\n".utf8), inPackagePath: root)
@@ -114,7 +114,7 @@ struct DevLogBatchTests {
     #expect(try POSIXFileIO.readUTF8(at: path) == "last\n")
   }
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     @Test("Log writes reject symlinks and FIFOs without replacing them or changing the target")
     func specialFiles() throws {
       defer { try? PackageFileSystem.removeItemIfExists(at: root) }
@@ -157,7 +157,7 @@ struct DevLogBatchTests {
     }
   #endif
 
-  #if !os(Windows)
+  #if !os(Windows) && !os(WASI)
     @Test("A closed output pipe neither kills the process nor leaves SIGPIPE masked")
     func brokenPipe() async {
       await #expect(processExitsWith: .success) {

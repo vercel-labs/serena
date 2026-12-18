@@ -38,7 +38,21 @@ struct Manifest: Decodable {
         traits = try values.decodeIfPresent(Condition.self)?.traits
       }
     }
+    struct Product: Decodable {
+      struct Condition: Decodable { let platformNames: [String]? }
+      let name: String
+      let platforms: [String]?
+
+      init(from decoder: any Decoder) throws {
+        var values = try decoder.unkeyedContainer()
+        name = try values.decode(String.self)
+        _ = try values.decodeIfPresent(String.self)  // package
+        _ = try values.decodeIfPresent([String: String].self)  // module aliases
+        platforms = try values.decodeIfPresent(Condition.self)?.platformNames
+      }
+    }
     let target: Edge?
+    let product: Product?
   }
   let targets: [Target]
 }
@@ -60,6 +74,13 @@ let libraries = ["SDL3": "CSDL3Bin", "AccessKit": "CAccessKitBin", "WGPU": "CWGP
 func check(_ mode: String, platform: String, includeWGPU: Bool = true, off: Bool = false) throws {
   let data = try Data(contentsOf: root.appendingPathComponent("\(mode).json"))
   let targets = try JSONDecoder().decode(Manifest.self, from: data).targets
+  let inspector = targets.first { $0.name == "SerenaInspector" }
+  let sockets = inspector?.dependencies.compactMap(\.product).first { $0.name == "NIOPosix" }
+  let platforms = Set(sockets?.platforms ?? [])
+  precondition(
+    platforms.isSuperset(of: ["macos", "ios", "linux", "windows", "android"])
+      && !platforms.contains("wasi"),
+    "Inspector socket support missing on native platforms or enabled on WASI in \(mode)")
   let expected = libraries.filter { !off && ($0.key != "WGPU" || includeWGPU) }
   let names = Set(targets.filter { $0.type == "binary" }.map(\.name))
   precondition(names == Set(expected.values), "Unexpected binaries in \(mode): \(names)")

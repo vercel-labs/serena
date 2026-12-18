@@ -199,7 +199,7 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
     result.reserveCapacity(ordered.count)
     for idx in 0..<ordered.count {
       let g = ordered[idx]
-      let relCluster = min(max(Int(g.cluster), 0), maxCluster)
+      let relCluster = min(max(Int(clamping: g.cluster), 0), maxCluster)
       let (byteLen, whitespace) = clusterMetadata(
         at: idx,
         relCluster: relCluster,
@@ -265,7 +265,7 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   ) -> (byteLength: Int, isWhitespace: Bool) {
     let maxCluster = max(utf8Count - 1, 0)
     if index > 0 {
-      let prevCluster = min(max(Int(ordered[index - 1].cluster), 0), maxCluster)
+      let prevCluster = min(max(Int(clamping: ordered[index - 1].cluster), 0), maxCluster)
       if prevCluster == relCluster {
         return (0, false)
       }
@@ -273,7 +273,7 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
     var clusterEnd = utf8Count
     var cursor = index + 1
     while cursor < ordered.count {
-      let nextCluster = min(max(Int(ordered[cursor].cluster), 0), utf8Count)
+      let nextCluster = min(max(Int(clamping: ordered[cursor].cluster), 0), utf8Count)
       if nextCluster > relCluster {
         clusterEnd = nextCluster
         break

@@ -1,4 +1,4 @@
-#if !os(Windows)
+#if !os(Windows) && canImport(Subprocess)
   import SerenaCore
   import Subprocess
   import Testing

@@ -108,6 +108,8 @@ package enum POSIXSocketSupport {
             )
           }
         }
+      #else
+        return
       #endif
     }
   }

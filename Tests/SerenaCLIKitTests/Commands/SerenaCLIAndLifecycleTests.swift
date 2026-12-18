@@ -9,16 +9,18 @@ import SerenaRuntime
 import SerenaTesting
 import SerenaUI
 import ServiceLifecycle
-import Subprocess
 import Synchronization
 import Testing
 
 @testable import SerenaCLIKit
 
-#if canImport(System)
-  import System
-#else
-  import SystemPackage
+#if canImport(Subprocess)
+  import Subprocess
+  #if canImport(System)
+    import System
+  #else
+    import SystemPackage
+  #endif
 #endif
 
 private struct CapturedToolingLog: Sendable, Equatable {
@@ -375,61 +377,63 @@ struct SerenaCLIAndLifecycleTests {
     #expect(buffer.entries.isEmpty)
   }
 
-  @Test(
-    "serena-cli subprocess emits zero logs to stdout on --version and --help",
-    .enabled(if: SerenaCLIAndLifecycleTests.locateSerenaCLIBinary() != nil)
-  )
-  func serenaCLIStdoutCleanOnVersionAndHelp() async throws {
-    let cliPath = try #require(Self.locateSerenaCLIBinary())
-    let traceEnv = Environment.inherit.updating([
-      Environment.Key(stringLiteral: "SERENA_LOG_LEVEL"): "trace"
-    ])
-
-    let versionOut = try await Subprocess.run(
-      .path(FilePath(cliPath)),
-      arguments: ["--version"],
-      environment: traceEnv,
-      output: .string(limit: 16_384),
-      error: .string(limit: 16_384)
+  #if canImport(Subprocess)
+    @Test(
+      "serena-cli subprocess emits zero logs to stdout on --version and --help",
+      .enabled(if: SerenaCLIAndLifecycleTests.locateSerenaCLIBinary() != nil)
     )
-    #expect(versionOut.terminationStatus.isSuccess)
-    let versionTrimmed = versionOut.standardOutput.trimmingASCIIWhitespace()
-    #expect(versionTrimmed == SerenaCLIInfo.version)
-    #expect(versionOut.standardError.isEmpty)
+    func serenaCLIStdoutCleanOnVersionAndHelp() async throws {
+      let cliPath = try #require(Self.locateSerenaCLIBinary())
+      let traceEnv = Environment.inherit.updating([
+        Environment.Key(stringLiteral: "SERENA_LOG_LEVEL"): "trace"
+      ])
 
-    let helpOut = try await Subprocess.run(
-      .path(FilePath(cliPath)),
-      arguments: ["--help"],
-      environment: traceEnv,
-      output: .string(limit: 32_768),
-      error: .string(limit: 16_384)
-    )
-    #expect(helpOut.terminationStatus.isSuccess)
-    #expect(helpOut.standardOutput.contains("SUBCOMMANDS:"))
-    #expect(helpOut.standardOutput.contains("package (default)"))
-    #expect(!helpOut.standardOutput.contains("trace serena"))
-    #expect(!helpOut.standardOutput.contains("info serena"))
-    #expect(helpOut.standardError.isEmpty)
-  }
+      let versionOut = try await Subprocess.run(
+        .path(FilePath(cliPath)),
+        arguments: ["--version"],
+        environment: traceEnv,
+        output: .string(limit: 16_384),
+        error: .string(limit: 16_384)
+      )
+      #expect(versionOut.terminationStatus.isSuccess)
+      let versionTrimmed = versionOut.standardOutput.trimmingASCIIWhitespace()
+      #expect(versionTrimmed == SerenaCLIInfo.version)
+      #expect(versionOut.standardError.isEmpty)
 
-  private static func locateSerenaCLIBinary() -> String? {
-    #if os(Windows)
-      let name = "serena-cli.exe"
-    #else
-      let name = "serena-cli"
-    #endif
-    for arg in CommandLine.arguments where arg.contains("/") || arg.contains("\\") {
-      var dir = PackageFileSystem.parentDirectory(of: arg)
-      for _ in 0..<5 {
-        let candidate = PackageFileSystem.joinPath(dir, name)
-        if POSIXFileIO.isExecutableFile(at: candidate) {
-          return candidate
-        }
-        let parent = PackageFileSystem.parentDirectory(of: dir)
-        if parent == dir { break }
-        dir = parent
-      }
+      let helpOut = try await Subprocess.run(
+        .path(FilePath(cliPath)),
+        arguments: ["--help"],
+        environment: traceEnv,
+        output: .string(limit: 32_768),
+        error: .string(limit: 16_384)
+      )
+      #expect(helpOut.terminationStatus.isSuccess)
+      #expect(helpOut.standardOutput.contains("SUBCOMMANDS:"))
+      #expect(helpOut.standardOutput.contains("package (default)"))
+      #expect(!helpOut.standardOutput.contains("trace serena"))
+      #expect(!helpOut.standardOutput.contains("info serena"))
+      #expect(helpOut.standardError.isEmpty)
     }
-    return nil
-  }
+
+    private static func locateSerenaCLIBinary() -> String? {
+      #if os(Windows)
+        let name = "serena-cli.exe"
+      #else
+        let name = "serena-cli"
+      #endif
+      for arg in CommandLine.arguments where arg.contains("/") || arg.contains("\\") {
+        var dir = PackageFileSystem.parentDirectory(of: arg)
+        for _ in 0..<5 {
+          let candidate = PackageFileSystem.joinPath(dir, name)
+          if POSIXFileIO.isExecutableFile(at: candidate) {
+            return candidate
+          }
+          let parent = PackageFileSystem.parentDirectory(of: dir)
+          if parent == dir { break }
+          dir = parent
+        }
+      }
+      return nil
+    }
+  #endif
 }
