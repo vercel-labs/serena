@@ -332,3 +332,57 @@ struct MetalEffectsTests {
     #expect(fb2.bytes == fb1.bytes)
   }
 }
+
+extension MetalEffectsTests {
+  @Test("Metal refracts opposite rims inward and preserves fine detail only in clear glass")
+  func glassLensAndFrost() throws {
+    let stripes = makeBackdropStripes()
+    func render(_ style: GlassVisualStyle, strength: Float = 1) throws -> RGBA8Framebuffer {
+      let glass = GPUEffectPayload(
+        rect: SIMD4(59, 20, 138, 88), radii: SIMD4(repeating: 34), kind: .liquidGlass,
+        phase: .backdrop, style: style.rawValue, intensity: strength, radius: 10,
+        params: SIMD4(14, 0, -1, -1), color1: Color.white.simd)
+      let (frame, _, diff) = try renderMetalAndRef(
+        width: 256, height: 128,
+        instances: stripes + [.effect(payloadIndex: 0, payload: glass)], payloads: [glass])
+      #expect(diff.maxChannelDelta <= 2)
+      return frame
+    }
+    let raw = try render(.clear, strength: 0)
+    let clear = try render(.clear)
+    let regular = try render(.regular)
+    // Both probes sit outside the central green and blue bands at x=64 and x=192.
+    // The lens pulls those colors outwards, across both stripe boundaries.
+    #expect(raw.pixel(x: 60, y: 64).r > raw.pixel(x: 60, y: 64).g)
+    #expect(raw.pixel(x: 195, y: 64).r > raw.pixel(x: 195, y: 64).b)
+    #expect(clear.pixel(x: 60, y: 64).g > clear.pixel(x: 60, y: 64).r)
+    #expect(clear.pixel(x: 195, y: 64).b > clear.pixel(x: 195, y: 64).r)
+    #expect(regular.pixel(x: 60, y: 64).g > regular.pixel(x: 60, y: 64).r)
+    func contrast(_ frame: RGBA8Framebuffer) -> Int {
+      Int(frame.pixel(x: 128, y: 64).b) - Int(frame.pixel(x: 127, y: 64).b)
+    }
+    #expect(contrast(clear) > 90)
+    #expect(abs(contrast(regular)) < 25)
+    #expect(raw.pixel(x: 59, y: 20) == regular.pixel(x: 59, y: 20))
+  }
+
+  @Test("Eight coincident glass members end a morph with the exact single-lens silhouette")
+  func coincidentGlass() throws {
+    let glass = GPUEffectPayload(
+      rect: SIMD4(32, 24, 64, 48), radii: SIMD4(repeating: 24), kind: .liquidGlass,
+      phase: .backdrop, radius: 7, params: SIMD4(14, 32, -1, -1),
+      color0: Color.white.opacity(0.36).simd, color1: Color.white.simd,
+      bars0: SIMD4(0, 1, 1, 1), bars1: SIMD4(repeating: 1))
+    let members = [glass.rect, glass.radii, glass.color0]
+    func render(_ count: Int) throws -> RGBA8Framebuffer {
+      let (frame, _, diff) = try renderMetalAndRef(
+        width: 128, height: 96, instances: [.effect(payloadIndex: 0, payload: glass)],
+        payloads: [glass], members: (0..<count).flatMap { _ in members })
+      #expect(diff.maxChannelDelta <= 2)
+      return frame
+    }
+    let single = try render(0)
+    let merged = try render(8)
+    #expect(single.bytes == merged.bytes)
+  }
+}

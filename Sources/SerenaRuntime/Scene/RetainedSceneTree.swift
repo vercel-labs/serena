@@ -12,6 +12,7 @@ internal final class RetainedSceneTree {
   )
 
   internal private(set) var payloadsByID = PayloadTable()
+  internal private(set) var glass = GlassTransitions()
   internal var lastPresentedByID: [NodeID: PresentedNode] = [:]
   internal var rootNodeID: NodeID?
   internal var committedNodeIDs: Set<NodeID> = []
@@ -74,6 +75,7 @@ internal final class RetainedSceneTree {
       exitAnimation: exitAnimation,
       completionTokens: completionTokens
     )
+    glass.reconcile(payloads: payloadsByID, motion: motionScene)
     reconcileLoopAttachments(
       loopAttachments, isIncremental: false, updatedNodeIDs: [], removedNodeIDs: [],
       at: timestamp, motionScene: &motionScene
@@ -138,6 +140,7 @@ internal final class RetainedSceneTree {
       exitAnimation: exitAnimation,
       completionTokens: completionTokens
     )
+    glass.reconcile(payloads: payloadsByID, motion: motionScene)
     reconcileLoopAttachments(
       loopAttachments,
       isIncremental: true,
@@ -170,7 +173,8 @@ internal final class RetainedSceneTree {
     motionScene: borrowing MotionScene,
     hasScrollContainers: Bool
   ) -> (PresentedNode, Bool)? {
-    if let live = motionScene.presentedNode(id: payload.nodeID.motionID) {
+    if var live = motionScene.presentedNode(id: payload.nodeID.motionID) {
+      guard glass.resolve(&live, payload: payload, motion: motionScene) else { return nil }
       if !exitingNodeIDs.isEmpty || hasScrollContainers {
         lastPresentedByID[payload.nodeID] = live
       }
@@ -311,6 +315,7 @@ extension RetainedSceneTree {
       if full { committedOrder.append(id) }
       committedNodeIDs.insert(id)
       let installed = resolvingCanvas(payload, motionScene: motionScene)
+      glass.update(installed)
       if let prior = payloadsByID.updateValue(installed) { liveWakeRegistry?.release(prior) }
       scroll.reconcile(for: id, spec: payload.scrollSpec)
     }
@@ -427,6 +432,7 @@ extension RetainedSceneTree {
 
   private func removePayload(for id: NodeID, scroll: ScrollCoordinator) {
     if let prior = payloadsByID.removeValue(forKey: id) { liveWakeRegistry?.release(prior) }
+    glass.remove(id)
     scroll.remove(for: id)
     lastPresentedByID.removeValue(forKey: id)
     activeLoopNodeIDs.remove(id.motionID)

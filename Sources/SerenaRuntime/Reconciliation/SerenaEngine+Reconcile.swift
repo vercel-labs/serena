@@ -286,6 +286,9 @@ extension AppSession {
         scale: scale, glyphRenderMode: glyphRenderMode, textEmitter: textEmitter, into: &builder
       ) : (stripped: [], texts: [:], images: [:])
     var visual = node.visual
+    if node.transition != nil, visual.effectSpec?.kind == .liquidGlass {
+      visual.effectSpec?.glassTransition = .identity
+    }
     if hasCold || effectiveOffset != .zero {
       visual.offset = effectiveOffset
       visual.image = nil
@@ -354,7 +357,8 @@ extension AppSession {
       foregroundColor: fgColor,
       contentTransitionGeneration: visual.canvasAnimation?.generation ?? textTransitionGen,
       isShapeTransition: visual.canvasAnimation != nil,
-      travelMode: node.travelMode, transition: node.transition ?? .identity,
+      travelMode: node.travelMode,
+      transition: node.transition ?? visual.effectSpec?.glassPresence ?? .identity,
       animation: node.motionSpec ?? .instant
     )
   }

@@ -127,12 +127,10 @@ public protocol ButtonStyle: Sendable {
   @ViewBuilder @UIActor func makeBody(configuration: ButtonStyleConfiguration) -> Body
 }
 
-internal enum BuiltInButtonStyleKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  case automatic = 0
-  case plain = 1
-  case bordered = 2
-  case borderedProminent = 3
-  case borderless = 4
+internal enum BuiltInButtonStyleKind: BitwiseCopyable, Sendable, Hashable {
+  case automatic, plain, bordered, borderedProminent, borderless
+  case glass(Glass)
+  case glassProminent
 }
 
 /// Type-erased `ButtonStyle` stored in `EnvironmentValues.buttonStyle` (1 pointer word).
@@ -144,6 +142,9 @@ public struct AnyButtonStyle: ButtonStyle, Sendable, Equatable {
     BorderedProminentButtonStyle(), kind: .borderedProminent
   )
   internal static let borderlessSingleton = Self(BorderlessButtonStyle(), kind: .borderless)
+  private static let glassSingleton = Self(GlassButtonStyle(), kind: .glass(.regular))
+  private static let prominentGlassSingleton = Self(
+    GlassProminentButtonStyle(), kind: .glassProminent)
 
   private let erased: ErasedControlStyle<ButtonStyleConfiguration, BuiltInButtonStyleKind>
 
@@ -166,6 +167,10 @@ public struct AnyButtonStyle: ButtonStyle, Sendable, Equatable {
       self = Self.borderedProminentSingleton
     } else if style is BorderlessButtonStyle {
       self = Self.borderlessSingleton
+    } else if let style = style as? GlassButtonStyle {
+      self = style.glass == .regular ? Self.glassSingleton : Self(style, kind: .glass(style.glass))
+    } else if style is GlassProminentButtonStyle {
+      self = Self.prominentGlassSingleton
     } else {
       self.init(style, kind: nil)
     }

@@ -384,11 +384,12 @@ struct ShapesAndEffectsTests {
 
     let container = try #require(findNode(lightDesc, key: "glass-container"))
     // Glass samples the parent backdrop. An empty offscreen target would hide it.
-    #expect(!container.visual.layerIsolation && container.style.rowGap == 12)
+    #expect(!container.visual.layerIsolation && container.style.rowGap == 0)
 
     let pill = try #require(findNode(lightDesc, key: "glass-pill"))
     #expect(pill.visual.backdropBlurSigma == 18 && pill.visual.borderWidth == 1.0)
-    #expect(pill.visual.cornerRadii.x < 0)
+    #expect(pill.visual.cornerRadii.x > 0)
+    #expect(pill.visual.effectSpec?.glassContainerSpacing == 12)
 
     let rrect = try #require(findNode(lightDesc, key: "glass-rrect"))
     #expect(rrect.visual.backdropBlurSigma == 10)

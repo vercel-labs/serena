@@ -3,7 +3,7 @@ extension MetalShaders {
   /// effects (`meshGradient`, `glow`, `pulse`, `grain`, `shimmer`, `liquidGlass` with polynomial
   /// smooth union, metaballs, and audio bars).
   static var effectsMSL: String {
-    "\(effectsCoreMSL)\n\(effectsGlassAndEntryMSL)"
+    "\(effectsCoreMSL)\n\(MetalGlass.source)\n\(effectsEntryMSL)"
   }
 
   private static let effectsCoreMSL = #"""
@@ -125,7 +125,7 @@ extension MetalShaders {
         float d = sd_rounded(pt - (payload.rect.xy + h), h, payload.radii);
         return GlassSurface{d, payload.color0};
       }
-      float k = (payload.params.y > 0 && payload.params.y < 1e20f)
+      float base_k = (payload.params.y > 0 && payload.params.y < 1e20f)
         ? min(payload.params.y, 4096.0f) : 0;
       GlassSurface surface{0, payload.color0};
       for (uint i = 0; i < count; ++i) {
@@ -133,6 +133,11 @@ extension MetalShaders {
         float2 half_ext = r.zw * 0.5f;
         float d = sd_rounded(pt - (r.xy + half_ext), half_ext, cells[3u * i + 1u]);
         float4 tint = cells[3u * i + 2u];
+        // Coincident members of a morph share a boundary without widening it.
+        float raw = (i < 4u ? payload.bars0 : payload.bars1)[i & 3u];
+        float loss = (payload.header.x == EFFECT_LIQUID_GLASS && raw > 0.0f && raw < 1e20f)
+          ? min(raw, 1.0f) : 0.0f;
+        float k = base_k * (1.0f - loss);
         if (i == 0 || k == 0) {
           if (i == 0 || d < surface.d) { surface = GlassSurface{d, tint}; }
         } else {
@@ -301,102 +306,7 @@ extension MetalShaders {
 }
 
 extension MetalShaders {
-  private static let effectsGlassAndEntryMSL = #"""
-    inline float4 eff_liquid_glass(
-      constant GPUEffectPayload &payload,
-      float2 p,
-      float opacity,
-      float4 place,
-      texture2d<float> backdrop_tex,
-      texture2d<float> blurred_tex,
-      sampler linear_smp, device const float4 *cells
-    ) {
-      GlassSurface surface = eff_glass_sdf(p, payload, cells);
-      float d = surface.d;
-      float cov = clamp(0.5f - d, 0.0f, 1.0f);
-      float4 shadow = float4(0.0f);
-      if (payload.shadow_color.a > 0 && cov < 1) {
-        float4 u = payload.shadow_params;
-        float sd = eff_glass_sdf(p - u.xy, payload, cells).d;
-        float extent = max(2.0f * u.z, 0.5f);
-        shadow = payload.shadow_color * (smoothstep(-extent, extent, -sd) * (1.0f - cov));
-      }
-      if (cov <= 0.0f) { return shadow * opacity; }
-
-      float eps = 0.75f;
-      float gx = eff_glass_sdf(p + float2(eps, 0.0f), payload, cells).d
-        - eff_glass_sdf(p - float2(eps, 0.0f), payload, cells).d;
-      float gy = eff_glass_sdf(p + float2(0.0f, eps), payload, cells).d
-        - eff_glass_sdf(p - float2(0.0f, eps), payload, cells).d;
-      float glen = sqrt(gx * gx + gy * gy);
-      float2 n = (glen > 1e-4f) ? float2(gx / glen, gy / glen) : float2(0.0f, -1.0f);
-
-      float bevel = clamp((payload.params.x > 0.0f) ? payload.params.x : 14.0f, 2.0f, 48.0f);
-      float intensity = clamp(payload.timing.y, 0.0f, 2.0f);
-      float edge_depth = clamp(-d / bevel, 0.0f, 1.0f);
-      float slope = (1.0f - edge_depth) * (1.0f - edge_depth);
-      float2 refract_px = n * (-slope * bevel * 0.55f * intensity);
-      float2 disp_px = n * (slope * min(bevel * 0.14f, 3.0f) * intensity);
-
-      float frost = (payload.header.z == 1u) ? 0.25f : mix(0.35f, 0.72f, edge_depth);
-      float2 p_r = p + refract_px + disp_px;
-      float2 p_g = p + refract_px;
-      float2 p_b = p + refract_px - disp_px;
-      float4 sharp_r = eff_sample_place(backdrop_tex, linear_smp, place, p_r);
-      float4 sharp_g = eff_sample_place(backdrop_tex, linear_smp, place, p_g);
-      float4 sharp_b = eff_sample_place(backdrop_tex, linear_smp, place, p_b);
-      float4 blur_r = eff_sample_place(blurred_tex, linear_smp, place, p_r);
-      float4 blur_g = eff_sample_place(blurred_tex, linear_smp, place, p_g);
-      float4 blur_b = eff_sample_place(blurred_tex, linear_smp, place, p_b);
-      float4 refracted = float4(
-        mix(sharp_r.r, blur_r.r, frost),
-        mix(sharp_g.g, blur_g.g, frost),
-        mix(sharp_b.b, blur_b.b, frost),
-        clamp(mix(sharp_g.a, blur_g.a, frost), 0.0f, 1.0f)
-      );
-
-      float4 tint = surface.tint;
-      float3 base_rgb = tint.rgb + refracted.rgb * (1.0f - tint.a);
-      float base_a = clamp(tint.a + refracted.a * (1.0f - tint.a), 0.0f, 1.0f);
-
-      float3 n3 = normalize(float3(
-        n.x * slope * 1.15f, n.y * slope * 1.15f, max(1.0f - slope * 0.65f, 0.25f)));
-      float3 v3 = float3(0.0f, 0.0f, 1.0f);
-      float ndotv = clamp(n3.z, 0.0f, 1.0f);
-      float fresnel = 0.04f + 0.96f * safe_pow(1.0f - ndotv, 4.0f);
-      float rim_band = payload.color1.a > 0 ? exp(-abs(d + 0.75f) * 0.9f) : 0;
-      float3 dir_light = normalize(float3(-0.45f, -0.75f, 0.48f));
-      float3 dir_half = normalize(dir_light + v3);
-      float dir_spec = safe_pow(max(dot(n3, dir_half), 0.0f), 28.0f) * (0.28f + 0.52f * slope);
-
-      float ptr_spec = 0.0f;
-      float ptr_sheen = 0.0f;
-      if (isfinite(payload.params.z) && isfinite(payload.params.w)
-        && payload.params.z >= 0.0f && payload.params.w >= 0.0f)
-      {
-        float4 ptr_box = payload.rect;
-        float2 ptr_uv = float2(payload.params.z, payload.params.w);
-        float2 ptr_px = ptr_box.xy + ptr_uv * ptr_box.zw;
-        float2 to_ptr = ptr_px - p;
-        float ptr_dist = length(to_ptr);
-        float denom = max(min(ptr_box.z, ptr_box.w) * 0.85f, 24.0f);
-        float falloff = exp(-ptr_dist / denom);
-        float3 ptr_dir = normalize(float3(to_ptr.x, to_ptr.y, max(bevel * 2.5f, 28.0f)));
-        float3 ptr_half = normalize(ptr_dir + v3);
-        ptr_spec = safe_pow(max(dot(n3, ptr_half), 0.0f), 18.0f) * falloff * 0.65f;
-        ptr_sheen = falloff * 0.14f;
-      }
-      float spec = clamp(
-        (fresnel * 0.55f + rim_band * 0.32f + dir_spec + ptr_spec + ptr_sheen) * intensity,
-        0.0f, 1.0f
-      );
-      float3 rim_col = (payload.color1.a > 0.001f) ? payload.color1.rgb : float3(1.0f);
-      float out_a = clamp(max(base_a, spec), 0.0f, 1.0f);
-      float3 rgb = clamp(
-        base_rgb + rim_col * spec * (1.0f - base_rgb * 0.35f), float3(0.0f), float3(out_a));
-      return (float4(rgb, out_a) * cov + shadow) * opacity;
-    }
-
+  private static let effectsEntryMSL = #"""
     inline float eff_fetch_bar(constant GPUEffectPayload &payload, int idx) {
       int q = idx >> 2;
       int m = idx & 3;

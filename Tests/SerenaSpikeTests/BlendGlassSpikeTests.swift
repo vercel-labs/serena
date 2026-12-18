@@ -311,10 +311,11 @@ extension BlendGlassSpikeTests {
       .layerEnd(), .layerEnd(),
     ]
     let frame = try compare(width: 108, height: 64, instances: instances.span, effects: [glass])
-    let bg = frame.pixel(x: 45, y: 32)
-    #expect(bg.b > 220 && bg.b < 230 && bg.r < 20)
-    let fg = frame.pixel(x: 55, y: 32)
-    #expect(fg.r == 225 && fg.g == 225 && fg.b == 225)
+    // At x=45 the 12.16 px bevel transmits 0.948 linear blue. The flat region at
+    // x=50 transmits 1.0. Group brightness subtracts 0.25 before sRGB encoding.
+    #expect(frame.pixel(x: 45, y: 32) == RGBA8Pixel(r: 0, g: 0, b: 218, a: 255))
+    #expect(frame.pixel(x: 50, y: 32) == RGBA8Pixel(r: 0, g: 0, b: 225, a: 255))
+    #expect(frame.pixel(x: 55, y: 32) == RGBA8Pixel(r: 225, g: 225, b: 225, a: 255))
     let parallel = await TiledRasterizer.renderParallel(
       width: 108, height: 64, globals: GlobalsUniform(viewport: SIMD2(108, 64)),
       instances: instances, effectPayloads: [glass])

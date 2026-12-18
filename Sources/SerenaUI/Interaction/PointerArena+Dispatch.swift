@@ -117,6 +117,9 @@ extension PointerArena {
       timestamp: resolvedTime
     )
     gestureHost.cancelAll()
+    if lastPointerPosition != nil, await session.pipeline.setPointerPosition(nil) {
+      markNeedsPresent()
+    }
     if clearHoverState(actions: tables.actionsByNodeID) { markNeedsPresent() }
     tables.stepFocus(
       .blur, session: session, subtreeCache: subtreeCache, textSelection: textSelection

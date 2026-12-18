@@ -94,8 +94,12 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     let accent =
       role == .destructive
       ? theme.palette.danger : (session.environment.tintColor ?? theme.palette.accent)
+    let glass = kind.glass(accent: accent, disabled: disabled)
+    let shape = kind.borderShape(in: session.environment)
     var base = makeBuiltInBasePatch(
       kind: kind,
+      glass: glass,
+      shape: shape,
       sizing: sizing,
       theme: theme,
       accent: accent,
@@ -105,27 +109,34 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     if let overlayPatch { base.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: base.id)
     let isPressed = session.pressedNodeID == nodePath.nodeID
-    if isPressed && !disabled && !base.assigned.contains(.opacity) {
+    var report: GeometryReaderReport?
+    if let shape {
+      report = shape.outline.apply(shape, to: &base, nodeID: nodePath.nodeID, session: session)
+    }
+    if glass?.isInteractive == true {
+      Glass.applyPressFeedback(to: &base, nodeID: nodePath.nodeID, children: [], session: session)
+    } else if isPressed && !disabled && !base.assigned.contains(.opacity) {
       base.visual.opacity = 0.85
     }
 
-    let defaultFG = defaultLabelColor(kind: kind, theme: theme, accent: accent, disabled: disabled)
+    let defaultFG = kind.labelColor(
+      role: role, theme: theme, accent: accent, tint: session.environment.tintColor,
+      disabled: disabled)
+    // A foreground modifier outside buttonStyle reaches the control through its environment.
+    let foreground =
+      base.foregroundStyle
+      ?? (glass != nil && !disabled ? session.environment.foregroundStyle : nil)
     let resolvedFG =
-      base.foregroundStyle?.resolve(in: session.environment).primaryColor
-      ?? base.textColor ?? defaultFG
+      foreground?.resolve(in: session.environment).primaryColor ?? base.textColor ?? defaultFG
     let children = lowerLabelChildren(
       nodePath: nodePath,
       resolvedFG: resolvedFG,
       in: &session
     )
-    return [
-      session.makeContainerNode(
-        path: nodePath,
-        patch: base,
-        provenance: provenance,
-        children: children
-      )
-    ]
+    var node = session.makeContainerNode(
+      path: nodePath, patch: base, provenance: provenance, children: children)
+    node.geometryReaderReport = report
+    return [node]
   }
 
   @AppActor
@@ -175,19 +186,28 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
   @AppActor
   private func makeBuiltInBasePatch(
     kind: BuiltInButtonStyleKind,
+    glass: Glass?,
+    shape: ButtonBorderShape?,
     sizing: ButtonSizing,
     theme: Theme,
     accent: Color,
     disabled: Bool,
     session: LoweringSession
   ) -> StylePatch {
-    var base = StylePatch()
+    var base =
+      glass?.makeGlassPatch(
+        in: session.environment, shape: shape?.outline.kind ?? .capsule) ?? StylePatch()
     base.layout.display = .flex
     base.layout.direction = .row
     base.layout.alignItems = .center
     base.layout.justifyContent = .center
     let hPad: Float = sizing == .fitted ? theme.spacing.sm : theme.spacing.lg
+    if shape == .circle { base.layout.aspectRatio = 1 }
     switch kind {
+    case .glass, .glassProminent:
+      base.layout.padding = kind.glassPadding(
+        spacing: theme.spacing, size: session.environment.controlSize, sizing: sizing,
+        isCircle: shape == .circle)
     case .automatic, .borderedProminent:
       base.layout.padding = EdgeInsets(
         top: theme.spacing.sm, leading: hPad, bottom: theme.spacing.sm, trailing: hPad
@@ -239,25 +259,6 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     patch.assigned.remove(.expandWidth)
   }
 
-  private func defaultLabelColor(
-    kind: BuiltInButtonStyleKind,
-    theme: Theme,
-    accent: Color,
-    disabled: Bool
-  ) -> Color {
-    if disabled { return theme.palette.foregroundSubtle }
-    switch kind {
-    case .automatic, .borderedProminent:
-      return theme.palette.foregroundOnAccent
-    case .bordered:
-      return role == .destructive ? theme.palette.danger : theme.palette.foreground
-    case .borderless:
-      return accent
-    case .plain:
-      return role == .destructive ? theme.palette.danger : theme.palette.foreground
-    }
-  }
-
   @AppActor
   private func lowerLabelChildren(
     nodePath: StructuralPath,
@@ -290,6 +291,34 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
         }
       }
     )
+  }
+}
+
+extension BuiltInButtonStyleKind {
+  internal func labelColor(
+    role: ButtonRole?,
+    theme: Theme,
+    accent: Color,
+    tint: Color?,
+    disabled: Bool
+  ) -> Color {
+    if disabled { return theme.palette.foregroundSubtle }
+    switch self {
+    case .glass:
+      return role == .destructive ? theme.palette.danger : (tint ?? theme.palette.foreground)
+    case .glassProminent:
+      let foreground = theme.palette.foregroundOnAccent
+      if foreground.contrastRatio(against: accent) >= 4.5 { return foreground }
+      return accent.relativeLuminance > 0.18 ? .black : .white
+    case .automatic, .borderedProminent:
+      return theme.palette.foregroundOnAccent
+    case .bordered:
+      return role == .destructive ? theme.palette.danger : theme.palette.foreground
+    case .borderless:
+      return accent
+    case .plain:
+      return role == .destructive ? theme.palette.danger : theme.palette.foreground
+    }
   }
 }
 

@@ -41,6 +41,13 @@ struct SerenaShowcaseApp: ToolingApp {
       PrimitivesShowcaseView(model: PrimitivesSceneModel())
     }
     NamedScene(
+      "liquid-glass",
+      description: "Interactive regular, clear and tinted glass with unions and animated tools"
+    ) {
+      LiquidGlassScene()
+    }
+    .defaultSize(width: 1000, height: 700)
+    NamedScene(
       "typography-symbols",
       description:
         "System fonts, variable weights, color emoji, and curated Lucide vector symbols"

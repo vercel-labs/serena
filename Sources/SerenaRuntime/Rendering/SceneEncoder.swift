@@ -25,8 +25,16 @@ internal final class SceneEncoder {
   internal var caretVisible = true
   internal var hasAnimatedEffects: Bool { animatingInlineText || effectEmitter.hasAnimatedEffects }
 
-  internal func setPointerPosition(_ position: SIMD2<Float>?) {
+  /// Both entering and leaving the last presented glass region change its reflection.
+  internal func setPointerPosition(_ position: SIMD2<Float>?, pressed: Bool) -> Bool {
+    let previous = effectEmitter.activePointerPositionPt
+    let wasPressed = effectEmitter.isPointerPressed
     effectEmitter.setPointerPosition(position)
+    let current = effectEmitter.activePointerPositionPt
+    effectEmitter.isPointerPressed = current != nil && pressed
+    guard previous != current || wasPressed != effectEmitter.isPointerPressed else { return false }
+    return effectEmitter.hasInteractiveGlass(at: previous)
+      || effectEmitter.hasInteractiveGlass(at: current)
   }
 
   internal func encode(
@@ -272,9 +280,11 @@ internal final class SceneEncoder {
     let hasMasks = !payload.maskChildIDs.isEmpty
     var layerIndex = 0
     let (openedLayer, clipState, drawOpacity): (Bool, NodeClipState, Float)
+    let fade = sceneTree.glass.contentFade(for: nodeID, presentation: presented)
     if canPaint {
       (openedLayer, clipState, drawOpacity) = emitSelfAndRecordHit(
         payload: payload, presented: presented, rect: rect, hasChildren: hasChildren,
+        resolvedGlass: fade != nil,
         context: context, transformInfo: transformInfo, opacity: opacity, layerIndex: &layerIndex,
         isNodeExiting: isNodeExiting, allowsHitTesting: allowsHitTesting, state: &state
       )
@@ -294,7 +304,7 @@ internal final class SceneEncoder {
     var frame = buildEmitFrame(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene, rect: rect,
       stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: context,
-      transformInfo: transformInfo, clipState: clipState, drawOpacity: drawOpacity,
+      transformInfo: transformInfo, clipState: clipState, drawOpacity: drawOpacity * (fade ?? 1),
       canPaint: canPaint, isNodeExiting: isNodeExiting,
       allowsHitTesting: allowsHitTesting, openedLayer: openedLayer,
       isScrollContainer: isScrollContainer, depth: depth,
@@ -311,6 +321,7 @@ extension SceneEncoder {
     presented: PresentedNode,
     rect: LayoutRect,
     hasChildren: Bool,
+    resolvedGlass: Bool,
     context: EmitContext,
     transformInfo: NodeTransformInfo,
     opacity: Float,
@@ -364,7 +375,9 @@ extension SceneEncoder {
         radiiPx: radiiPx, clipPx: openedLayer ? GPUInstance.noClip : clipPx,
         clipFade: openedLayer ? .zero : clipFade, opacity: drawOpacity,
         scale: scale, timestamp: state.timestamp, context: context,
-        beforeBackground: true, samplesParentBackdrop: openedLayer, into: &instanceBuffer
+        beforeBackground: true, samplesParentBackdrop: openedLayer,
+        interactiveTransform: transformInfo.worldTransform, reducedMotion: state.reducedMotion,
+        resolvedGlass: resolvedGlass, into: &instanceBuffer
       )
     }
     let clipState = SceneClipResolver.resolveNodeClipState(
