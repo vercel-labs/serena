@@ -15,8 +15,7 @@ extension WebGPURenderer {
     payload: GPUEffectPayload,
     projection: SIMD4<Float>,
     frame: FrameRenderContext,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     guard payload.isDrawable else { return }
     let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
@@ -49,7 +48,7 @@ extension WebGPURenderer {
       if cap.blurSigma > 0.05 {
         try runDualFilterPyramid(
           encoder: encoder, regionTex: backdropTex, sigma: cap.blurSigma,
-          ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+          ephemeralTextures: &ephemeralTextures
         )
       } else {
         backdropTex
@@ -77,8 +76,7 @@ extension WebGPURenderer {
       blurredView: blurredTex.view,
       backdropPlace: place,
       projection: projection,
-      frame: frame,
-      ephemeralBindGroups: &ephemeralBindGroups
+      frame: frame
     )
   }
 
@@ -90,8 +88,7 @@ extension WebGPURenderer {
     blurredView: TextureViewHandle,
     backdropPlace: SIMD4<Float>,
     projection: SIMD4<Float>,
-    frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    frame: FrameRenderContext
   ) throws(SerenaGPUError) {
     guard payload.isDrawable else { return }
     let pipe = try resolveEffectPipeline(for: payload)
@@ -111,18 +108,18 @@ extension WebGPURenderer {
       let texture = payload.auxiliary(slot).flatMap { resources.external[$0]?.texture }
       return (texture ?? resources.dummyImageTexture).view
     }
-    let bg = try pipelines.makeEffectBindGroup(
-      passSlice: passSlice,
-      payloadSlice: payloadSlice,
-      backdropView: backdropView,
-      blurredView: blurredView,
-      effectSlice: effectSlice, auxiliary0: auxiliary(0), auxiliary1: auxiliary(1)
-    )
-    ephemeralBindGroups.append(bg)
+    let bg = try frameBindGroups.store(
+      pipelines.makeEffectBindGroup(
+        passSlice: passSlice,
+        payloadSlice: payloadSlice,
+        backdropView: backdropView,
+        blurredView: blurredView,
+        effectSlice: effectSlice, auxiliary0: auxiliary(0), auxiliary1: auxiliary(1)
+      ))
     withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, pipe.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(
-        pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
+        pass.opaque, 0, bg.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 6, 1, 0, 0)
     }
     activeDrawCallCount &+= 1

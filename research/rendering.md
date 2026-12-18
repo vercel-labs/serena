@@ -57,6 +57,65 @@ owner, native driver, upload, encoding and presentation. It cannot predict frame
 [WebGPUBindGroupTests](../Tests/SerenaGPUTests/WebGPUBindGroupTests.swift) checks the
 real layouts against the CPU renderer across alternating atlas pages.
 
+### Who owns a recorded group
+
+[Rune's Vulkan binding code][vulkan-bind] stores descriptor scratch inline and puts
+the group itself behind an `Arc`. In Serena, every group has one owner for the duration
+of a single frame. The [renderer](../Sources/SerenaGPU/WebGPURenderer.swift) moves
+each noncopyable `OwnedBindGroup` into [frame storage][owners] and uses its typed
+handle when encoding. The owner retains the context and releases the native handle
+in `deinit`. Both presentation and offscreen rendering drain the storage after
+submission and any requested validation. They also drain it if encoding throws.
+The submission tracker separately retains textures and buffers needed by outstanding
+GPU work.
+
+The renderer reuses empty `UniqueArray` storage up to 1,024 slots, or 16 KiB of owner
+payload on 64-bit hosts. A larger capacity is discarded at frame end. This bounds idle
+memory per renderer without limiting draw count. A frame can allocate when growing
+the buffer. Each native group is created anew with the current bindings.
+
+An isolated C fixture checks creation order, binding and exactly one release per group
+on success and on a thrown error. With 256 groups on Swift 6.4.4, a fresh Swift array
+of class owners allocated 264 times per frame. Reusing the array still allocated 256
+times. A fresh `UniqueArray` of noncopyable owners allocated 14 times. Reusing that
+storage allocated zero times after warmup. Counts cover 65,536 groups per variant
+in each of 16 rounds, with 4,096 warmup groups per workload.
+
+### Measuring real offscreen frames
+
+On an Apple M5 Pro, force the WebGPU backend in hardware-only mode and verify
+`wgpuNative` over Metal. Use two 8 × 8 images and alternate their page indices in
+a 256 × 256 viewport. The outline case adds a Windfoil glyph. Each frame has the
+indicated number of image runs plus a final blit. Invalidate damage before each
+`submitWithoutReadback` so unchanged content cannot skip encoding.
+
+| Image runs | Classic, class owners | Classic, frame storage | Outline, class owners | Outline, frame storage |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 187 | 184 | 188 | 185 |
+| 4 | 248 | 240 | 252 | 244 |
+| 32 | 788 | 750 | 820 | 782 |
+| 256 | 5,053 | 4,788 | 5,309 | 5,044 |
+
+Both columns for each layout use inline descriptors. The table reports median
+calling-thread allocations per frame, including driver work on that thread. A third
+control uses heap-backed descriptor arrays and class owners. Run all six orders twice
+in release mode. Warm each case for 12 frames, count allocations for 30 frames and
+time 30 separate frames. Report the median of the per-run medians. Read back the
+final frame outside the measurement window. Draw counts and pixel checksums matched
+across all three variants.
+
+At 256 image runs the heap control allocated 5,310 times for classic and 5,822 for
+outline. Inline descriptors saved 257 and 513 allocations respectively. Frame storage
+saved an additional 265 allocations and 13,256 requested bytes in each layout.
+
+The renderer records `encodeMs` and `totalGpuMs` before deferred cleanup. A second set
+of 12 runs timed the entire offscreen call, from damage invalidation through group
+release, using `ContinuousClock`. Allocation savings repeated in all 24 runs. At 256
+image runs, frame storage took less time in seven of the 12 paired wall-clock runs
+for each layout. Differences were within run-to-run variation. These measurements
+establish an allocation reduction. They cannot establish a frame-time speedup or
+predict swapchain presentation latency.
+
 ## WebGPU provider lifetime
 
 [Resolution](../Sources/SerenaGPU/WebGPUDynamicLoader.swift) constructs a typed
@@ -212,6 +271,8 @@ The separate allocation audit measured zero cumulative allocations across 120 ti
 Its scope is the steady animation and encoding workload, including draw selection.
 
 [rune]: https://github.com/anomalyco/rune/tree/e8662cdb58efd2596547d165b05d22959afdc26b
+[vulkan-bind]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-gpu/src/vulkan/descriptors/bind_group.rs
+[owners]: ../Sources/SerenaGPU/WebGPURendererResources.swift
 [worker]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-present/src/worker.rs
 [selector]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-core/src/selector/inner.rs
 [rects]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-render-core/src/damaged/cull/rects.rs

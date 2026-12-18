@@ -22,6 +22,7 @@ internal final class WebGPURenderer {
   let pipelines: WebGPUPipelineCache
   let resources: WebGPUResourcePool
   let uniformArena: FrameUniformArena
+  var frameBindGroups = FrameBindGroups()
   var validateSwapchainFrames = false
   var useClassicRectShadowFastPath: Bool
   var effectRegistry: EffectRegistry?
@@ -171,9 +172,8 @@ internal final class WebGPURenderer {
     let frameStart = GPUClock.now()
     resetFrameCounters()
     var ephemeralTextures: [OwnedGPUTexture] = []
-    var ephemeralBindGroups: [OwnedBindGroup] = []
     defer {
-      ephemeralBindGroups.removeAll()
+      frameBindGroups.endFrame()
       ephemeralTextures.removeAll()
     }
 
@@ -189,11 +189,11 @@ internal final class WebGPURenderer {
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
       effects: effects,
-      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
-    ) { encoder, bindGroups throws(SerenaGPUError) in
+      ephemeralTextures: &ephemeralTextures
+    ) { encoder throws(SerenaGPUError) in
       try encodeOffscreenReadbackPass(
         encoder: encoder, width: width, height: height, encodeSRGB: globals.flags.x <= 0.5,
-        copyToReadbackBuffer: readback, ephemeralBindGroups: &bindGroups
+        copyToReadbackBuffer: readback
       )
     }
 
@@ -247,9 +247,8 @@ internal final class WebGPURenderer {
     let frameStart = GPUClock.now()
     resetFrameCounters()
     var ephemeralTextures: [OwnedGPUTexture] = []
-    var ephemeralBindGroups: [OwnedBindGroup] = []
     defer {
-      ephemeralBindGroups.removeAll()
+      frameBindGroups.endFrame()
       ephemeralTextures.removeAll()
     }
 
@@ -274,12 +273,12 @@ internal final class WebGPURenderer {
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
       effects: effects,
-      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
-    ) { encoder, bindGroups throws(SerenaGPUError) in
+      ephemeralTextures: &ephemeralTextures
+    ) { encoder throws(SerenaGPUError) in
       try encodePresentBlit(
         encoder: encoder, source: mainTargetView(width: width, height: height),
         destinationView: destinationView, destinationFormat: destinationFormat, width: width,
-        height: height, encodeSRGB: manualSRGB, ephemeralBindGroups: &bindGroups
+        height: height, encodeSRGB: manualSRGB
       )
     }
 
@@ -327,16 +326,14 @@ internal final class WebGPURenderer {
     width: Int,
     height: Int,
     encodeSRGB: Bool,
-    copyToReadbackBuffer: Bool,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    copyToReadbackBuffer: Bool
   ) throws(SerenaGPUError) {
     let (readbackTex, readbackBuf, paddedRow) = try resources.ensureReadbackResources(
       width: width, height: height)
     try encodePresentBlit(
       encoder: encoder, source: mainTargetView(width: width, height: height),
       destinationView: readbackTex.view, destinationFormat: WGPUTextureFormat_RGBA8Unorm,
-      width: width, height: height, encodeSRGB: encodeSRGB,
-      ephemeralBindGroups: &ephemeralBindGroups
+      width: width, height: height, encodeSRGB: encodeSRGB
     )
     if copyToReadbackBuffer {
       encodeCopyTextureToBuffer(
@@ -412,8 +409,7 @@ extension WebGPURenderer {
     pinnedEnabled: Bool,
     effects: EffectFrame,
     ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup],
-    postMainPass: (CommandEncoderHandle, inout [OwnedBindGroup]) throws(SerenaGPUError) -> Void
+    postMainPass: (CommandEncoderHandle) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
     let uploadStart = GPUClock.now()
     uniformArena.reset()
@@ -439,12 +435,12 @@ extension WebGPURenderer {
 
     try renderAllIsolatedLayers(
       encoder: encoder, frame: frame,
-      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+      ephemeralTextures: &ephemeralTextures
     )
     if case .partial(let rects) = keptDraw, !mainSurface.needsFreshPresent {
       try encodePartialMainPass(
         encoder: encoder, target: mainTarget, rects: rects, frame: frame,
-        instances: instances, ephemeralBindGroups: &ephemeralBindGroups
+        instances: instances
       )
     } else {
       try encodeTargetRange(
@@ -452,10 +448,10 @@ extension WebGPURenderer {
         targetSize: SIMD2(Float(width), Float(height)), range: 0..<instances.count,
         scissor: PixelRect(x0: 0, y0: 0, x1: width, y1: height), clearTarget: true,
         clearColor: clearColor, isMainTarget: true, frame: frame,
-        ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+        ephemeralTextures: &ephemeralTextures
       )
     }
-    try postMainPass(encoder, &ephemeralBindGroups)
+    try postMainPass(encoder)
     let encodeEnd = GPUClock.now()
     try submitEncoder(encoder)
     let submitEnd = GPUClock.now()
@@ -493,14 +489,13 @@ extension WebGPURenderer {
     target: OwnedGPUTexture,
     rects: [PixelRect],
     frame: FrameRenderContext,
-    instances: Span<GPUInstance>,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
     guard !rects.isEmpty else { return }
     let projSlice = try uniformArena.write(SIMD4<Float>.zero)
     let clearSlice = try uniformArena.write(frame.clearColor)
-    let clearBG = try pipelines.makeClearColorBindGroup(clearSlice: clearSlice)
-    ephemeralBindGroups.append(clearBG)
+    let clearBG = try frameBindGroups.store(
+      pipelines.makeClearColorBindGroup(clearSlice: clearSlice))
     let clearPipe = try pipelines.clearColor()
 
     guard
@@ -521,14 +516,14 @@ extension WebGPURenderer {
       withExtendedLifetime(context) {
         unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, clearPipe.opaque)
         unsafe context.procs.renderPassEncoderSetBindGroup(
-          pass.opaque, 0, clearBG.bindGroup.opaque, 0, nil)
+          pass.opaque, 0, clearBG.opaque, 0, nil)
         unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
       }
       activeDrawCallCount &+= 1
       for subRange in ranges {
         try drawRangeInsideActivePass(
           pass: pass, range: subRange, projectionSlice: projSlice,
-          isMainTarget: true, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+          isMainTarget: true, frame: frame
         )
       }
     }

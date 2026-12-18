@@ -5,16 +5,14 @@ extension WebGPURenderer {
   func renderAllIsolatedLayers(
     encoder: CommandEncoderHandle,
     frame: FrameRenderContext,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     try frame.layers.renderIsolated(isRendered: isLayerTargetRendered) {
       scope, targetID, target, rect, childRange throws(SerenaGPUError) in
       try renderLayer(
         encoder: encoder, scope: scope, targetID: targetID, target: target, rect: rect,
         childRange: childRange, parentBackdrop: nil, frame: frame,
-        ephemeralTextures: &ephemeralTextures,
-        ephemeralBindGroups: &ephemeralBindGroups)
+        ephemeralTextures: &ephemeralTextures)
     }
   }
 
@@ -23,8 +21,7 @@ extension WebGPURenderer {
     target: OwnedGPUTexture,
     rect: SIMD4<Float>, childRange: Range<Int>,
     parentBackdrop: GPUBackdropSource<OwnedGPUTexture>?, frame: FrameRenderContext,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     let targetW = clampedInt(rect.z, min: 1, max: target.width)
     let targetH = clampedInt(rect.w, min: 1, max: target.height)
@@ -40,8 +37,7 @@ extension WebGPURenderer {
       clearColor: .zero,
       isMainTarget: false,
       frame: frame,
-      ephemeralTextures: &ephemeralTextures,
-      ephemeralBindGroups: &ephemeralBindGroups
+      ephemeralTextures: &ephemeralTextures
     )
     let sigma = scope.effectiveBlurSigma
     if sigma > 0.05 {
@@ -51,14 +47,13 @@ extension WebGPURenderer {
         width: targetW,
         height: targetH,
         sigma: sigma,
-        ephemeralTextures: &ephemeralTextures,
-        ephemeralBindGroups: &ephemeralBindGroups
+        ephemeralTextures: &ephemeralTextures
       )
     }
     if let shadow = frame.instances[scope.beginIndex].alphaShadow {
       try encodeLayerShadow(
         encoder: encoder, target: target, width: targetW, height: targetH, shadow: shadow,
-        ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups)
+        ephemeralTextures: &ephemeralTextures)
     }
     markLayerTargetRendered(targetID, size: SIMD2(targetW, targetH))
   }
@@ -77,8 +72,7 @@ extension WebGPURenderer {
     clearColor: SIMD4<Float>,
     isMainTarget: Bool,
     frame: FrameRenderContext,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     let projValue =
       isMainTarget
@@ -96,28 +90,26 @@ extension WebGPURenderer {
           childRange: children,
           parentBackdrop: GPUBackdropSource(
             texture: target, origin: targetOrigin, size: targetSize),
-          frame: frame, ephemeralTextures: &ephemeralTextures,
-          ephemeralBindGroups: &ephemeralBindGroups)
+          frame: frame, ephemeralTextures: &ephemeralTextures)
       case .draw(let subRange, let clear):
         try runTargetSubPass(
           encoder: encoder, target: target, targetSize: targetSize, scissor: scissor,
           subRange: subRange, clear: clear, clearColor: clearColor,
           projValue: projValue, projSlice: projSlice,
-          isMainTarget: isMainTarget, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+          isMainTarget: isMainTarget, frame: frame
         )
       case .blur(let cursor):
         try encodeBackdropBlurAndComposite(
           encoder: encoder, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
           scissor: scissor, backdropIndex: cursor, projectionSlice: projSlice, frame: frame,
-          ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+          ephemeralTextures: &ephemeralTextures
         )
       case .effect(let cursor, let payload):
         try encodeEffectWithBackdrop(
           encoder: encoder, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
           parentBackdrop: cursor == range.lowerBound ? parentBackdrop : nil,
           scissor: scissor, effectIndex: cursor, payload: payload, projection: projValue,
-          frame: frame, ephemeralTextures: &ephemeralTextures,
-          ephemeralBindGroups: &ephemeralBindGroups
+          frame: frame, ephemeralTextures: &ephemeralTextures
         )
       }
     }
@@ -134,8 +126,7 @@ extension WebGPURenderer {
     projValue: SIMD4<Float>,
     projSlice: UniformSlice,
     isMainTarget: Bool,
-    frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    frame: FrameRenderContext
   ) throws(SerenaGPUError) {
     let loadOp = clear ? WGPULoadOp_Clear : WGPULoadOp_Load
     guard
@@ -155,8 +146,7 @@ extension WebGPURenderer {
     if !subRange.isEmpty {
       try drawRangeInsideActivePass(
         pass: pass, range: subRange, projection: projValue, projectionSlice: projSlice,
-        isMainTarget: isMainTarget, frame: frame,
-        ephemeralBindGroups: &ephemeralBindGroups
+        isMainTarget: isMainTarget, frame: frame
       )
     }
   }
@@ -167,8 +157,7 @@ extension WebGPURenderer {
     projection: SIMD4<Float> = .zero,
     projectionSlice: UniformSlice,
     isMainTarget: Bool,
-    frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    frame: FrameRenderContext
   ) throws(SerenaGPUError) {
     try frame.layers.encodeActivePass(
       range: range, instances: frame.instances, effects: frame.effects
@@ -179,18 +168,18 @@ extension WebGPURenderer {
         try drawPrimitiveRun(
           pass: pass, range: index..<(index + 1), glyphPage: 0, imagePage: 0,
           projectionSlice: projectionSlice, isMainTarget: isMainTarget,
-          frame: frame, ephemeralBindGroups: &ephemeralBindGroups, external: texture)
+          frame: frame, external: texture)
       case .primitives(let range, let glyphPage, let imagePage):
         try drawPrimitiveRun(
           pass: pass, range: range, glyphPage: glyphPage, imagePage: imagePage,
           projectionSlice: projectionSlice, isMainTarget: isMainTarget,
-          frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+          frame: frame
         )
       case .composite(let index, let texture, let mode):
         try drawLayerComposite(
           pass: pass, compositeInstanceIndex: index, layerTexture: texture,
           projectionSlice: projectionSlice, mode: mode,
-          frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+          frame: frame
         )
       case .effect(let index, let slot):
         try drawEffectInActivePass(
@@ -198,7 +187,7 @@ extension WebGPURenderer {
           backdropView: resources.dummyImageTexture.view,
           blurredView: resources.dummyImageTexture.view,
           backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0),
-          projection: projection, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+          projection: projection, frame: frame
         )
       }
     }
@@ -212,7 +201,6 @@ extension WebGPURenderer {
     projectionSlice: UniformSlice,
     isMainTarget: Bool,
     frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup],
     external: OwnedGPUTexture? = nil
   ) throws(SerenaGPUError) {
     guard !range.isEmpty && !frame.instances.isEmpty else { return }
@@ -224,18 +212,18 @@ extension WebGPURenderer {
     }
     let effectiveVariant: ActiveUberVariant =
       (frame.variant == .lcdDualSource && blendMode != .dualSourceLCD) ? .windfoil : frame.variant
-    let bg = try pipelines.makeUberBindGroup(
-      outlineView: effectiveVariant == .classic ? nil : resources.activeOutlineView,
-      globalsSlice: frame.globalsSlice,
-      glyphView: resources.glyphView(at: glyphPage),
-      imageView: external?.view ?? resources.imageView(at: imagePage),
-      projectionSlice: projectionSlice
-    )
-    ephemeralBindGroups.append(bg)
+    let bg = try frameBindGroups.store(
+      pipelines.makeUberBindGroup(
+        outlineView: effectiveVariant == .classic ? nil : resources.activeOutlineView,
+        globalsSlice: frame.globalsSlice,
+        glyphView: resources.glyphView(at: glyphPage),
+        imageView: external?.view ?? resources.imageView(at: imagePage),
+        projectionSlice: projectionSlice
+      ))
     let instBufSize = UInt64(frame.instanceBuffer.size)
     withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetBindGroup(
-        pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
+        pass.opaque, 0, bg.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderSetVertexBuffer(
         pass.opaque, 0, frame.instanceBuffer.buffer.opaque, 0, instBufSize)
     }
@@ -259,19 +247,18 @@ extension WebGPURenderer {
     layerTexture: OwnedGPUTexture,
     projectionSlice: UniformSlice,
     mode: LayerBlendMode,
-    frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    frame: FrameRenderContext
   ) throws(SerenaGPUError) {
     let effectiveVariant: ActiveUberVariant =
       frame.variant == .lcdDualSource ? .windfoil : frame.variant
-    let bg = try pipelines.makeUberBindGroup(
-      outlineView: effectiveVariant == .classic ? nil : resources.activeOutlineView,
-      globalsSlice: frame.globalsSlice,
-      glyphView: resources.dummyGlyphTexture.view,
-      imageView: layerTexture.view,
-      projectionSlice: projectionSlice
-    )
-    ephemeralBindGroups.append(bg)
+    let bg = try frameBindGroups.store(
+      pipelines.makeUberBindGroup(
+        outlineView: effectiveVariant == .classic ? nil : resources.activeOutlineView,
+        globalsSlice: frame.globalsSlice,
+        glyphView: resources.dummyGlyphTexture.view,
+        imageView: layerTexture.view,
+        projectionSlice: projectionSlice
+      ))
     let blendMode: WebGPUBlendMode =
       switch mode {
       case .normal: .sourceOver
@@ -284,7 +271,7 @@ extension WebGPURenderer {
     let instBufSize = UInt64(frame.instanceBuffer.size)
     withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetBindGroup(
-        pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
+        pass.opaque, 0, bg.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderSetVertexBuffer(
         pass.opaque, 0, frame.instanceBuffer.buffer.opaque, 0, instBufSize)
     }

@@ -104,12 +104,11 @@ extension WebGPURenderer {
     destinationFormat: WGPUTextureFormat,
     width: Int,
     height: Int,
-    encodeSRGB: Bool,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    encodeSRGB: Bool
   ) throws(SerenaGPUError) {
     let modeSlice = try uniformArena.write(SIMD4<Float>(encodeSRGB ? 1.0 : 0.0, 0, 0, 0))
-    let bg = try pipelines.makePresentBlitBindGroup(sourceView: source, modeSlice: modeSlice)
-    ephemeralBindGroups.append(bg)
+    let bg = try frameBindGroups.store(
+      pipelines.makePresentBlitBindGroup(sourceView: source, modeSlice: modeSlice))
     let pipe = try pipelines.presentBlit(format: destinationFormat)
     guard
       let pass = beginRenderPass(
@@ -126,7 +125,7 @@ extension WebGPURenderer {
     withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, pipe.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(
-        pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
+        pass.opaque, 0, bg.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
     }
     activeDrawCallCount &+= 1

@@ -340,7 +340,7 @@ struct SerenaGPUHardwareReviewTests {
 
 @Suite("SerenaGPU Concurrency, ErrorSink & Polling Tests")
 struct SerenaGPUConcurrencyTests {
-  private static func assertSendable<T: Sendable>(_: T.Type) {}
+  private static func assertSendable<T: ~Copyable & Sendable>(_: T.Type) {}
 
   @Test("DeviceErrorSink.drain preserves order, empty semantics, and concurrent append safety")
   func deviceErrorSinkDrainAndSendable() async {

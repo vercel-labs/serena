@@ -1,8 +1,9 @@
 import SerenaCore
-import SerenaGPU
 import SerenaRef
 import SerenaRender
 import Testing
+
+@testable import SerenaGPU
 
 @Suite("WebGPU bind groups", .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired))
 struct WebGPUBindGroupTests {
@@ -53,5 +54,77 @@ struct WebGPUBindGroupTests {
     #expect(gpu.shaderVariantState.activeVariant == .windfoil)
     #expect(gpu.lastSubmitTimings.drawCallCount >= 3)
     #expect(windfoil.mismatchedPixels == 0)
+  }
+
+  @Test("Frame storage releases its device and sheds excess capacity", arguments: [false, true])
+  func storageLifetime(oversized: Bool) throws {
+    var groups = FrameBindGroups()
+    weak var owner: WebGPUContext?
+    let count = oversized ? FrameBindGroups.retentionLimit + 1 : 4
+    do {
+      let gpu = try SerenaGPUBackend(
+        width: 16, height: 16, executionMode: .hardwareOnly, backendPreference: .wgpu)
+      guard case .webGPU(let renderer) = gpu.hardwareRenderer else {
+        Issue.record("Expected WebGPU")
+        return
+      }
+      owner = renderer.context
+      let slice = try renderer.uniformArena.write(SIMD4<Float>.zero)
+      for _ in 0..<count {
+        let group = try renderer.pipelines.makeClearColorBindGroup(clearSlice: slice)
+        let handle = group.bindGroup
+        let stored = groups.store(group)
+        #expect(handle == stored)
+      }
+    }
+    #expect(owner != nil)
+    #expect(groups.count == count)
+    let capacity = groups.capacity
+    #expect(capacity >= count)
+    groups.endFrame()
+    #expect(owner == nil)
+    #expect(groups.count == 0)
+    #expect(groups.capacity == (oversized ? 0 : capacity))
+  }
+
+  @Test("A failed present pipeline releases all groups before the next frame")
+  func pipelineFailure() throws {
+    let gpu = try SerenaGPUBackend(
+      width: 16, height: 16, executionMode: .hardwareOnly, backendPreference: .wgpu)
+    guard case .webGPU(let renderer) = gpu.hardwareRenderer else {
+      Issue.record("Expected WebGPU")
+      return
+    }
+    renderer.validateSwapchainFrames = true
+    let target = try renderer.resources.ensureReadbackResources(width: 16, height: 16).0
+    let globals = GlobalsUniform(viewport: SIMD2(16, 16))
+    let scene = [GPUInstance.roundedRect(rect: SIMD4(0, 0, 8, 8), fill: .white)]
+    var planner = LayerPlanner()
+    let plan = planner.plan(instances: scene.span, viewport: globals.viewport)
+    func present(invalid: Bool) throws {
+      // The floating-point blit shader cannot target the integer outline format. Validation
+      // fails after both the primitive and the final blit bind groups have been recorded.
+      let format = invalid ? renderer.resources.dummyOutlineTexture.format : target.format
+      try renderer.renderToTextureView(
+        destinationView: target.view, destinationFormat: format, width: 16, height: 16,
+        clearColor: .zero, globals: globals, instances: scene.span, layerPlan: plan,
+        retainedLayerIDs: [], keptDraw: .whole(reason: .firstFrame), variant: .classic,
+        pinnedEnabled: true)
+    }
+    do {
+      try present(invalid: true)
+      Issue.record("Expected presentation pipeline validation failure")
+    } catch SerenaGPUError.deviceError(let message) {
+      #expect(message.contains("serena.pipe.present.blit"))
+    }
+    #expect(renderer.frameBindGroups.count == 0)
+    let capacity = renderer.frameBindGroups.capacity
+    #expect(capacity >= 2)
+    try present(invalid: false)
+    #expect(renderer.frameBindGroups.count == 0)
+    #expect(renderer.frameBindGroups.capacity == capacity)
+    try gpu.submit(globals: globals, instances: scene.span)
+    #expect(renderer.frameBindGroups.count == 0)
+    #expect(renderer.frameBindGroups.capacity == capacity)
   }
 }

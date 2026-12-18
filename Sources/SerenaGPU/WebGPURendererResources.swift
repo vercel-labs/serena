@@ -179,18 +179,38 @@ internal final class OwnedGPUTexture: GPUTextureAllocation {
 
 /// `@safe` owned `WGPUBindGroup` handle released deterministically in `deinit`.
 @safe
-internal final class OwnedBindGroup: Sendable {
+internal struct OwnedBindGroup: ~Copyable, Sendable {
   let context: WebGPUContext
   let bindGroup: BindGroupHandle
-
-  init(context: WebGPUContext, bindGroup: BindGroupHandle) {
-    self.context = context
-    self.bindGroup = bindGroup
-  }
 
   deinit {
     withExtendedLifetime(context) {
       unsafe context.procs.bindGroupRelease(bindGroup.opaque)
+    }
+  }
+}
+
+/// The renderer owns every group until submission and validation finish, including when
+/// encoding throws. Only empty storage survives a frame, up to 1,024 slots
+/// (16 KiB of owner payload on 64-bit hosts).
+internal struct FrameBindGroups: ~Copyable {
+  static let retentionLimit = 1_024
+  private var groups = UniqueArray<OwnedBindGroup>()
+
+  var count: Int { groups.count }
+  var capacity: Int { groups.capacity }
+
+  mutating func store(_ group: consuming OwnedBindGroup) -> BindGroupHandle {
+    let handle = group.bindGroup
+    groups.append(group)
+    return handle
+  }
+
+  mutating func endFrame() {
+    if groups.capacity > Self.retentionLimit {
+      groups = UniqueArray()
+    } else {
+      groups.removeAll()
     }
   }
 }

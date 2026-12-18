@@ -29,8 +29,7 @@ extension WebGPURenderer {
     width: Int,
     height: Int,
     sigma: Float,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     let (taps, tapCount) = Self.buildGaussianTaps(sigma: sigma)
     let scratch = try resources.makeScratchLinearTarget(
@@ -44,29 +43,28 @@ extension WebGPURenderer {
     let horizSlice = try uniformArena.writeBytes(horizBytes)
     let vertSlice = try uniformArena.writeBytes(vertBytes)
 
-    let horizBG = try pipelines.makeLayerBlurBindGroup(
-      sourceView: target.view, uniformSlice: horizSlice)
-    let vertBG = try pipelines.makeLayerBlurBindGroup(
-      sourceView: scratch.view, uniformSlice: vertSlice)
-    ephemeralBindGroups.append(horizBG)
-    ephemeralBindGroups.append(vertBG)
+    let horizBG = try frameBindGroups.store(
+      pipelines.makeLayerBlurBindGroup(
+        sourceView: target.view, uniformSlice: horizSlice))
+    let vertBG = try frameBindGroups.store(
+      pipelines.makeLayerBlurBindGroup(
+        sourceView: scratch.view, uniformSlice: vertSlice))
 
     let pipeline = try pipelines.layerBlur()
 
     try runFullscreenBlurPass(
       encoder: encoder, targetView: scratch.view, width: width, height: height,
-      pipeline: pipeline, bindGroup: horizBG.bindGroup
+      pipeline: pipeline, bindGroup: horizBG
     )
     try runFullscreenBlurPass(
       encoder: encoder, targetView: target.view, width: width, height: height,
-      pipeline: pipeline, bindGroup: vertBG.bindGroup
+      pipeline: pipeline, bindGroup: vertBG
     )
   }
 
   func encodeLayerShadow(
     encoder: CommandEncoderHandle, target: OwnedGPUTexture, width: Int, height: Int,
-    shadow: LayerShadow, ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    shadow: LayerShadow, ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     let step = shadow.stride
     let w = (width + step - 1) / step
@@ -79,23 +77,23 @@ extension WebGPURenderer {
     let down = Self.packLayerBlurUniforms(
       width: width, height: height, vertical: false, tapCount: 0, taps: taps,
       mapping: SIMD4(Float(step), Float(step), 0, 0))
-    let downBG = try pipelines.makeLayerBlurBindGroup(
-      sourceView: target.view, uniformSlice: uniformArena.writeBytes(down))
-    ephemeralBindGroups.append(downBG)
+    let downBG = try frameBindGroups.store(
+      pipelines.makeLayerBlurBindGroup(
+        sourceView: target.view, uniformSlice: uniformArena.writeBytes(down)))
     try runFullscreenBlurPass(
       encoder: encoder, targetView: mask.view, width: w, height: h,
-      pipeline: pipelines.layerBlur(mode: 2), bindGroup: downBG.bindGroup)
+      pipeline: pipelines.layerBlur(mode: 2), bindGroup: downBG)
     try encodeLayerGaussianBlur(
       encoder: encoder, target: mask, width: w, height: h, sigma: shadow.sigma / Float(step),
-      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups)
+      ephemeralTextures: &ephemeralTextures)
     let up = Self.packLayerBlurUniforms(
       width: w, height: h, vertical: false, tapCount: 0, taps: taps, mapping: shadow.mapping)
-    let upBG = try pipelines.makeLayerBlurBindGroup(
-      sourceView: mask.view, uniformSlice: uniformArena.writeBytes(up))
-    ephemeralBindGroups.append(upBG)
+    let upBG = try frameBindGroups.store(
+      pipelines.makeLayerBlurBindGroup(
+        sourceView: mask.view, uniformSlice: uniformArena.writeBytes(up)))
     try runFullscreenBlurPass(
       encoder: encoder, targetView: target.view, width: width, height: height,
-      pipeline: pipelines.layerBlur(mode: 3), bindGroup: upBG.bindGroup, preserve: true)
+      pipeline: pipelines.layerBlur(mode: 3), bindGroup: upBG, preserve: true)
   }
 
   private func runFullscreenBlurPass(
@@ -136,8 +134,7 @@ extension WebGPURenderer {
     backdropIndex: Int,
     projectionSlice: UniformSlice,
     frame: FrameRenderContext,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) {
     let inst = frame.instances[backdropIndex]
     guard inst.fill.w > 0.0 && inst.rect.z > 0.0 && inst.rect.w > 0.0 else { return }
@@ -172,7 +169,7 @@ extension WebGPURenderer {
       if sigma > 0.05 {
         try runDualFilterPyramid(
           encoder: encoder, regionTex: regionTex, sigma: sigma,
-          ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+          ephemeralTextures: &ephemeralTextures
         )
       } else {
         regionTex
@@ -183,7 +180,7 @@ extension WebGPURenderer {
     try drawBackdropCompositePass(
       encoder: encoder, target: target, width: maxW, height: maxH, scissor: scissor,
       blurredView: blurredTex.view, place: place, backdropIndex: backdropIndex,
-      projectionSlice: projectionSlice, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+      projectionSlice: projectionSlice, frame: frame
     )
   }
 
@@ -197,21 +194,20 @@ extension WebGPURenderer {
     place: SIMD4<Float>,
     backdropIndex: Int,
     projectionSlice: UniformSlice,
-    frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    frame: FrameRenderContext
   ) throws(SerenaGPUError) {
     let compUniform = BackdropLevelUniform(
       w: .zero, region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: place)
     let compSlice = try uniformArena.write(compUniform)
-    let group0 = try pipelines.makeUberBindGroup(
-      outlineView: nil, globalsSlice: frame.globalsSlice,
-      glyphView: resources.dummyGlyphTexture.view, imageView: resources.dummyImageTexture.view,
-      projectionSlice: projectionSlice
-    )
-    let group1 = try pipelines.makeBackdropCompositeBindGroup(
-      blurredView: blurredView, levelSlice: compSlice)
-    ephemeralBindGroups.append(group0)
-    ephemeralBindGroups.append(group1)
+    let group0 = try frameBindGroups.store(
+      pipelines.makeUberBindGroup(
+        outlineView: nil, globalsSlice: frame.globalsSlice,
+        glyphView: resources.dummyGlyphTexture.view, imageView: resources.dummyImageTexture.view,
+        projectionSlice: projectionSlice
+      ))
+    let group1 = try frameBindGroups.store(
+      pipelines.makeBackdropCompositeBindGroup(
+        blurredView: blurredView, levelSlice: compSlice))
 
     let compPipe = try pipelines.backdropComposite()
     guard
@@ -228,9 +224,9 @@ extension WebGPURenderer {
     withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, compPipe.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(
-        pass.opaque, 0, group0.bindGroup.opaque, 0, nil)
+        pass.opaque, 0, group0.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderSetBindGroup(
-        pass.opaque, 1, group1.bindGroup.opaque, 0, nil)
+        pass.opaque, 1, group1.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderSetVertexBuffer(
         pass.opaque, 0, frame.instanceBuffer.buffer.opaque, 0, instBufSize)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 4, 1, 0, UInt32(backdropIndex))
@@ -242,8 +238,7 @@ extension WebGPURenderer {
     encoder: CommandEncoderHandle,
     regionTex: OwnedGPUTexture,
     sigma: Float,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralTextures: inout [OwnedGPUTexture]
   ) throws(SerenaGPUError) -> OwnedGPUTexture {
     let downPipe = try pipelines.backdropDown()
     let upPipe = try pipelines.backdropUp()
@@ -258,12 +253,12 @@ extension WebGPURenderer {
       let levelU = BackdropLevelUniform(
         w: SIMD4(weight, 0, 0, 0), region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: .zero)
       let slice = try uniformArena.write(levelU)
-      let bg = try pipelines.makeBackdropBlurBindGroup(
-        srcView: src.view, fineView: (fine ?? src).view, levelSlice: slice)
-      ephemeralBindGroups.append(bg)
+      let bg = try frameBindGroups.store(
+        pipelines.makeBackdropBlurBindGroup(
+          srcView: src.view, fineView: (fine ?? src).view, levelSlice: slice))
       try runFullscreenBlurPass(
         encoder: encoder, targetView: dst.view, width: width, height: height,
-        pipeline: fine == nil ? downPipe : upPipe, bindGroup: bg.bindGroup
+        pipeline: fine == nil ? downPipe : upPipe, bindGroup: bg
       )
       return dst
     }
