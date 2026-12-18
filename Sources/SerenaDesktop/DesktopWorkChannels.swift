@@ -1,4 +1,68 @@
 internal import SerenaHostSPI
+private import Synchronization
+
+internal protocol DesktopCoalescingPayload: Sendable {
+  init()
+  var isEmpty: Bool { get }
+}
+
+/// Coalescing signal channel backed by `AsyncStream<Void>` (`bufferingNewest(1)`).
+/// Yields strictly outside its internal mutex so lock inversion and lost wakeups are impossible.
+internal final class DesktopCoalescingChannel<Payload: DesktopCoalescingPayload>: Sendable {
+  private struct State: Sendable {
+    var pending = Payload()
+    var hasPendingSignal: Bool = false
+    var isFinished: Bool = false
+  }
+
+  private let state = Mutex(State())
+  internal let signals: AsyncStream<Void>
+  private let continuation: AsyncStream<Void>.Continuation
+
+  internal init() {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    self.signals = stream
+    self.continuation = continuation
+  }
+
+  internal var hasPendingWork: Bool {
+    state.withLock { !$0.isFinished && !$0.pending.isEmpty }
+  }
+
+  internal func update(_ body: (inout Payload) -> Void) {
+    let shouldYield = state.withLock { current -> Bool in
+      guard !current.isFinished else { return false }
+      body(&current.pending)
+      if current.hasPendingSignal { return false }
+      current.hasPendingSignal = true
+      return true
+    }
+    if shouldYield {
+      continuation.yield(())
+    }
+  }
+
+  internal func drainPending() -> Payload? {
+    state.withLock { current in
+      current.hasPendingSignal = false
+      guard !current.pending.isEmpty else { return nil }
+      var drained = Payload()
+      swap(&drained, &current.pending)
+      return drained
+    }
+  }
+
+  internal func finish() {
+    let shouldFinish = state.withLock { current -> Bool in
+      guard !current.isFinished else { return false }
+      current.isFinished = true
+      return true
+    }
+    if shouldFinish {
+      continuation.finish()
+    }
+  }
+}
 
 internal struct DesktopAppWorkBatch: DesktopCoalescingPayload {
   var events: [HostEvent] = []
@@ -55,6 +119,45 @@ internal struct DesktopRenderTrigger: DesktopCoalescingPayload {
 internal typealias DesktopRenderSignalChannel = DesktopCoalescingChannel<DesktopRenderTrigger>
 
 extension DesktopRenderSignalChannel {
+  /// Park the sole consumer without draining the payload. A buffered pulse can outlive its
+  /// work when a presentation burst drains the channel directly. Recheck on every pulse.
+  internal func waitForWork<C: Clock<Duration>>(until deadline: C.Instant, clock: C) async -> Bool {
+    func readiness() -> Bool? {
+      guard !Task.isCancelled else { return false }
+      let expired = clock.now >= deadline
+      return state.withLock { current in
+        guard !current.isFinished else { return false }
+        return expired || !current.pending.isEmpty ? true : nil
+      }
+    }
+
+    if let ready = readiness() { return ready }
+    return await withDiscardingTaskGroup { group in
+      // Only the sleeper is a child. Cancelling a child waiting on the stream would finish
+      // the stream itself. The timer owns no payload and is joined before another wait.
+      let failed = Atomic(false)
+      group.addTask { [continuation] in
+        do {
+          try await clock.sleep(until: deadline, tolerance: .zero)
+        } catch {
+          guard !Task.isCancelled else { return }
+          // A failed clock must release the waiter even when the deadline is still ahead.
+          failed.store(true, ordering: .releasing)
+        }
+        continuation.yield()
+      }
+      defer { group.cancelAll() }
+      for await _ in signals {
+        // Failure and work can share one pulse. Sample failure first so concurrent
+        // work is either visible to readiness() or leaves a fresh pulse.
+        let clockFailed = failed.load(ordering: .acquiring)
+        if let ready = readiness() { return ready }
+        if clockFailed { return false }
+      }
+      return false
+    }
+  }
+
   internal func requestPresent() { update { $0.presentRequested = true } }
   internal func signalLiveValueChanged() { update { $0.liveValueChanged = true } }
   internal func setPresentsWithTransaction(_ enabled: Bool) {

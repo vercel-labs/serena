@@ -17,13 +17,15 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
    `SceneCommit`.
 3. `@RenderActor` runs on a dedicated executor. `RenderPipeline` samples `SerenaMotion` and
    live values, encodes `SerenaRender` records, and submits work to a backend. Render-side motion
-   can advance without scheduling a fresh view evaluation for each frame.
+   can advance without scheduling a fresh view evaluation for each frame. When a scroll
+   deadline is the only remaining work, the desktop worker suspends until the window's
+   render channel signals work or the deadline arrives.
 4. `SerenaGPU` selects a backend. `SerenaMetal` implements native Metal; the WebGPU path uses
    `wgpu-native`. `SerenaRef` provides CPU rendering for comparison and fallback.
    See [backend selection](Sources/Serena/Serena.docc/MetalAndGPUBackends.md).
 
-The [rendering audit](research/rendering.md) covers live subscription ownership, damage
-tracking, draw ordering and how to measure each path.
+The [rendering audit](research/rendering.md) covers live subscription ownership, render
+scheduling, damage tracking, draw ordering and how to measure each path.
 
 ## Keep dependencies local
 

@@ -1,5 +1,5 @@
-/// The desktop worker paces input bursts without submitting unchanged frames between
-/// samples. Gesture timeouts and indicator transitions remain driven by the display clock.
+/// The desktop worker paces submitted frames and waits for input or a session deadline
+/// while a gesture timeout or indicator hold is the only pending work.
 package enum RenderFrameDemand: Equatable, Sendable {
   case idle
   case nativeInput

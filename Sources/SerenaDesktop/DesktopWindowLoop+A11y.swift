@@ -393,8 +393,8 @@ extension DesktopWindowLoop {
     if previousHz != ctx.displayLinkPacer.maximumRefreshHz { ctx.appChannel.signalDirty() }
     let wasPaused = ctx.shellControls.updateWindowGeometry(ws)
     let isNowPaused = ws.isSurfacePaused
-    if wasPaused && !isNowPaused {
-      ctx.appChannel.signalWindowUnpaused()
+    if wasPaused != isNowPaused {
+      if !isNowPaused { ctx.appChannel.signalWindowUnpaused() }
       ctx.renderChannel.requestPresent()
     }
     if !events.isEmpty {

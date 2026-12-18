@@ -296,7 +296,8 @@ extension DesktopWindowWorkers {
 
   @RenderActor
   internal func drainRenderPresentationBurst(
-    initialTrigger: DesktopRenderTrigger?
+    initialTrigger: DesktopRenderTrigger?,
+    deadlineClock: some Clock<Duration> = ContinuousClock()
   ) async throws {
     let pipeline = context.appState.renderPipeline
     let clock = ContinuousClock()
@@ -317,8 +318,25 @@ extension DesktopWindowWorkers {
         return
       }
       let demand = context.appState.hasActiveKeyframesSnapshot() ? .animation : pipeline.frameDemand
-      let nowSec = context.elapsedSeconds()
       let requested = shouldPresentThisPass || retryingReconfigure
+      let nowSec: Double
+      if !requested, case .deadline(let due) = demand {
+        let start = deadlineClock.now
+        nowSec = context.elapsedSeconds()
+        if nowSec < due {
+          // A momentum sample can extend the deadline without requesting a present.
+          // Recheck visibility, pending input and demand after every wake.
+          let remaining = min(due, context.options.maxDurationSeconds ?? due) - nowSec
+          guard remaining > 0 else { return }
+          let deadline = start.advanced(by: .seconds(min(remaining, 1)))
+          context.displayLinkPacer.setDemand(.none, now: nowSec)
+          guard await context.renderChannel.waitForWork(until: deadline, clock: deadlineClock)
+          else { return }
+          continue
+        }
+      } else {
+        nowSec = context.elapsedSeconds()
+      }
       let paced = demand.requiresTick || (demand == .nativeInput && requested)
       context.displayLinkPacer.setDemand(paced ? .interactive : .none, now: nowSec)
       if !requested && !demand.requiresTick {
@@ -330,19 +348,9 @@ extension DesktopWindowWorkers {
         pipeline.trimGPUResources(hidden: false)
         return
       }
-      if !requested, case .deadline(let due) = demand, nowSec < due {
-        // No drawable is submitted to pace this pass, even with a FIFO swapchain.
-        await context.displayLinkPacer.waitForNextFrame(after: frameStart)
-        continue
-      }
       retryingReconfigure = false
 
-      let outcome: DesktopPresentRecordOutcome
-      if let presentOverride {
-        outcome = try presentOverride()
-      } else {
-        outcome = try presentSingleRenderFrame(pipeline: pipeline, ws: ws)
-      }
+      let outcome = try presentOverride?() ?? presentSingleRenderFrame(pipeline: pipeline, ws: ws)
       if outcome.hitMaxFrames {
         context.controller.requestStop()
         context.appChannel.finish()

@@ -74,8 +74,9 @@ struct DesktopScrollTests {
     #expect(DesktopWindowLoop.coalesceScrollEvents(events) == [scroll(0, 3), scroll(0, -6)])
   }
 
-  private func makeContext(
-    _ state: DesktopWindowAppState, elapsed: @escaping @Sendable () -> Double
+  func makeContext(
+    _ state: DesktopWindowAppState, coast: Double = 5, maxFrames: Int? = nil,
+    maxDuration: Double? = nil, elapsed: @escaping @Sendable () -> Double
   ) -> DesktopWindowContext {
     let descriptor = WindowSceneDescriptor(
       id: "scroll", title: "Scroll", width: 240, height: 200, isGroup: false,
@@ -89,16 +90,95 @@ struct DesktopScrollTests {
       renderChannel: DesktopRenderSignalChannel(), a11yBridge: nil,
       controller: DesktopAppController(),
       statsStore: DesktopSessionStatsStore(windowsOpened: 1, videoDriver: "mock"),
-      options: DesktopLaunchOptions(preferNativeWebGPU: false),
+      options: DesktopLaunchOptions(
+        preferNativeWebGPU: false, maxFrames: maxFrames, maxDurationSeconds: maxDuration),
       displayLinkPacer: DisplayLinkPacer(
-        policy: .init(coastDurationSeconds: 5),
+        policy: .init(coastDurationSeconds: coast),
         initialEnvironment: .init(maxRefreshHz: 120), useNativeDisplayLink: false),
       elapsedSeconds: elapsed)
   }
 
+  func makeHoldingState() async throws -> DesktopWindowAppState {
+    let state = try await makeState(
+      AnyView(
+        ScrollView {
+          Box().frame(width: 240, height: 600)
+        }.frame(width: 240, height: 200)))
+    _ = try await state.dispatchBatch(
+      [scroll(0, 2, phase: .began), scroll(0, 4)], elapsedSeconds: { 0.01 })
+    _ = try await state.renderPipeline.renderFrame(at: 0.02)
+    _ = try await state.renderPipeline.renderFrame(at: 0.11)
+    _ = try await state.dispatchBatch(
+      [scroll(0, 0, phase: .ended)], elapsedSeconds: { 0.12 })
+    _ = try await state.renderPipeline.renderFrame(at: 0.13)
+    _ = state.consumePendingPresent()
+    return state
+  }
+
+  enum HoldWake: CaseIterable {
+    case expiry, input, liveValue, paused, sessionTimeout
+  }
+
+  @Test(
+    "An indicator hold releases display demand and respects input, visibility and session limits",
+    .timeLimit(.minutes(1)), arguments: HoldWake.allCases)
+  func indicatorHold(wake: HoldWake) async throws {
+    let state = try await makeHoldingState()
+    try #require(await state.renderPipeline.frameDemand == .deadline(0.87))
+    let clock = VirtualClock(start: .init(offset: .milliseconds(130)))
+    let limit = wake == .sessionTimeout ? 0.25 : nil
+    let ctx = makeContext(state, maxFrames: 1, maxDuration: limit) { clock.now.seconds }
+    defer { ctx.displayLinkPacer.invalidate() }
+    ctx.displayLinkPacer.setDemand(.interactive, now: clock.now.seconds)
+    let before = await state.renderPipeline.renderedFrameCount
+    async let run: Void = DesktopWindowWorkers(context: ctx).drainRenderPresentationBurst(
+      initialTrigger: nil, deadlineClock: clock)
+    await clock.waitForWaiters(count: 1)
+    let coasting = if case .coasting = ctx.displayLinkPacer.state.phase { true } else { false }
+    #expect(coasting)
+    #expect(ctx.statsStore.framesPresented == 0)
+    switch wake {
+    case .expiry:
+      clock.advance(by: .milliseconds(739))
+      #expect(clock.waiterCount == 1)
+      #expect(await state.renderPipeline.renderedFrameCount == before)
+      clock.advance(by: .milliseconds(2))
+    case .input:
+      clock.advance(by: .milliseconds(50))
+      _ = try await state.dispatchBatch(
+        [scroll(0, 3, phase: .began), scroll(0, 6)], elapsedSeconds: ctx.elapsedSeconds)
+      try #require(state.consumePendingPresent())
+      ctx.renderChannel.requestPresent()
+    case .liveValue:
+      ctx.renderChannel.signalLiveValueChanged()
+    case .paused:
+      // A pump can discover new surface geometry without delivering an app event.
+      ctx.host.enqueueSynthetic(.resize(width: 0, height: 0))
+      _ = ctx.host.pollEvents()
+      var slot = DesktopWindowSlot(context: ctx)
+      DesktopWindowLoop.forwardPumpedEventsAndState(events: [], slot: &slot)
+    case .sessionTimeout:
+      clock.advance(by: .milliseconds(121))
+      try #require(clock.waiterCount == 0)
+    }
+    try await run
+    #expect(clock.waiterCount == 0)
+    #expect(!ctx.renderChannel.hasPendingWork)
+    let draws = wake == .paused || wake == .sessionTimeout ? 0 : 1
+    #expect(ctx.statsStore.framesPresented == draws)
+    #expect(await state.renderPipeline.renderedFrameCount == before + UInt64(draws))
+    if draws == 1 {
+      let active = if case .active = ctx.displayLinkPacer.state.phase { true } else { false }
+      #expect(active)
+    }
+    if wake == .paused { #expect(!ctx.displayLinkPacer.isRunning) }
+    if wake == .expiry { #expect(await state.renderPipeline.frameDemand == .animation) }
+    await state.clearWakeAndDetachSurface()
+  }
+
   @Test(
     "Momentum advances on native input and expiry, skipping unchanged frames",
-    arguments: [Float(0), 8])
+    .timeLimit(.minutes(1)), arguments: [Float(0), 8])
   func noDuplicateMomentumFrames(delta: Float) async throws {
     let state = try await makeState(
       AnyView(
@@ -110,16 +190,34 @@ struct DesktopScrollTests {
       momentumPhase: .began, isPrecise: true, hasNativePhases: true)
     let outcome = try await state.dispatchBatch([.scroll(event)], elapsedSeconds: { 0.01 })
     #expect(outcome.needsPresent)
-    let now = Mutex(0.01)
-    let ctx = makeContext(state) {
-      now.withLock {
-        $0 += 0.05
-        return $0
-      }
-    }
+    #expect(state.consumePendingPresent())
+    let clock = VirtualClock(start: .init(offset: .milliseconds(10)))
+    let ctx = makeContext(state) { clock.now.seconds }
+    defer { ctx.displayLinkPacer.invalidate() }
     let before = await state.renderPipeline.renderedFrameCount
-    try await DesktopWindowWorkers(context: ctx).drainRenderPresentationBurst(
-      initialTrigger: DesktopRenderTrigger(presentRequested: true))
+    async let run: Void = DesktopWindowWorkers(context: ctx).drainRenderPresentationBurst(
+      initialTrigger: DesktopRenderTrigger(presentRequested: true), deadlineClock: clock)
+    await clock.waitForWaiters(count: 1)
+    #expect(await state.renderPipeline.renderedFrameCount == before + 1)
+    try #require(await state.renderPipeline.frameDemand == .deadline(0.51))
+
+    // Horizontal drift on a vertical scroller refreshes the watchdog with zero applied delta.
+    clock.advance(by: .milliseconds(250))
+    var continued = event
+    continued.momentumPhase = .changed
+    continued.delta = SIMD2(1, 0)
+    let update = try await state.dispatchBatch(
+      [.scroll(continued)], elapsedSeconds: ctx.elapsedSeconds)
+    #expect(!update.needsPresent)
+    let extended = await state.renderPipeline.frameDemand
+    try #require(extended == .deadline(0.76))
+    clock.advance(by: .milliseconds(251))
+    await clock.waitForWaiters(count: 1)
+    #expect(await state.renderPipeline.renderedFrameCount == before + 1)
+
+    clock.advance(by: .milliseconds(250))
+    try await run
+    #expect(clock.waiterCount == 0)
     #expect(await state.renderPipeline.renderedFrameCount == before + 2)
     #expect(!(await state.renderPipeline.hasActiveAnimations))
     #expect(await state.appHost.scrollGeometry(forKey: "content")?.contentOffset.y == delta)

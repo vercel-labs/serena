@@ -12,7 +12,7 @@ determines how much content changed. A draw selects a pipeline and a range of re
 | [Damage culling][rects] clips padded bounds, widens area arithmetic and bounds the pair search. | Stream bounds into a [32-slot accumulator](../Sources/SerenaRender/DamageAccumulator.swift). Keep the four-scissor limit and use a conservative union for highly fragmented damage. |
 | [Draw runs][runs] emit painter-ordered draws through a callback. `81e44310f` defers scheduling work that cannot change short runs. | Resolve each split once in [SerenaRender](../Sources/SerenaRender/PinnedSpanPlanner.swift). Both backends bind their own pipelines and encode the selected ranges directly. |
 | [Offset patches][offset] are restricted by clip, hit and snap state (`125091434`). | Keep one pass responsible for painted geometry and hit entries. Require frame-by-frame equivalence before introducing a second way to move subtrees. |
-| [Display pacing][pacing] uses a hardware phase anchor on fixed-refresh screens (`840c8286f`). | Measure input-to-presentation latency on fixed and variable refresh displays before adjusting Serena's wake deadlines. |
+| [Display pacing][pacing] uses a hardware phase anchor on fixed-refresh screens (`840c8286f`). | Measure input-to-presentation latency on fixed and variable refresh displays before adjusting Serena's scanout prediction. |
 
 Rune also separates partial raster work from the final presentation in `0a177b4b2`.
 Keep those measurements separate in Serena. `RenderPipeline.buildFrameStats` reports the
@@ -57,20 +57,44 @@ An exiting parent keeps its children and masks subscribed through their last vis
 Pruning releases references at payload removal. External textures use their immutable IDs
 as keys so producer retirement cannot strand a count or retain a GPU resource.
 
-## Scheduling question to measure
+## Waiting for a scroll deadline
 
-Rune's presenter waits for a command or an attempt's deadline. In Serena,
-`ScrollCoordinator` can schedule a 750 ms scroll indicator hold. During that hold,
-`DesktopWindowWorkers` treats a future `.deadline` as interactive demand and waits for
-the next display tick even when it has no drawable to submit. That can mean about 90
-checks at 120 Hz if the window has no other work.
+Rune's [presenter][worker] waits for a command or an attempt's deadline. In Serena,
+[`ScrollCoordinator`](../Sources/SerenaRuntime/Scrolling/ScrollCoordinator.swift) picks
+the earliest deadline among indicator holds and native momentum timeouts. Active motion
+takes precedence. [The worker](../Sources/SerenaDesktop/DesktopWindowWorkers.swift)
+paces submitted frames normally. When only a future deadline remains, it releases
+interactive display demand and suspends. The display link can coast for 150 ms under
+the default policy. A session limit can shorten the wait.
 
-The next experiment should count worker wakeups and measure input-to-present latency
-during that hold. An interruptible wait must wake for new input, visibility, resize,
-teardown or cancellation. Exercise replacement and cancellation of
-the pending deadline with a controllable clock and fence stale attempts. Keep the
-channel's one buffered signal and single consumer. Starting a task per display tick or
-racing two consumers of the same stream would complicate cancellation and delivery.
+The [render channel](../Sources/SerenaDesktop/DesktopWorkChannels.swift) has one consumer.
+One child task sleeps until the deadline with zero requested tolerance. Its pulse carries
+no draw request. Input, resize, live values and visibility changes use the same buffered
+signal. The worker checks the pending payload on every pulse because a burst can drain
+work directly and leave its signal buffered. Exiting the wait cancels and joins the
+sleeper. Cancelling a task reading the stream would also terminate the stream.
+
+The worker checks visibility and demand again on waking. For example, sideways momentum
+on a vertical scroller can extend its timeout without moving content. The worker can
+then sleep until the later deadline. Run
+`swift test --filter 'DesktopScrollTests|DesktopRenderChannelTests'` for virtual-clock
+coverage of these transitions, coalescing, shutdown and clock failure.
+
+Run `SERENA_RENDER_WAIT_SPIKE=1 swift test --filter DesktopRenderWaitSpikeTests` to
+measure a full 750 ms hold and requests arriving 12–75 ms into it. The
+[probe](../Tests/SerenaDesktopTests/DesktopRenderWaitSpikeTests.swift) uses a mock
+window, a 120 Hz fallback clock and the desktop worker. It counts deadline sleeps and
+timestamps entry to presentation. The measurements exclude native display callbacks,
+GPU execution and scanout.
+
+On an Apple M5 Pro running macOS and Swift 6.4.4 in debug mode, the probe recorded
+one sleep per trial. The pacer began each trial with interactive demand. These
+timings depend on task scheduling and system load.
+
+| Interval | Trials | Median | 95th percentile | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Deadline to presentation entry | 16 | 3.82 ms | 5.24 ms | 5.24 ms |
+| Render request to presentation entry | 64 | 0.098 ms | 0.598 ms | 1.791 ms |
 
 ## Record identity and paint order
 
