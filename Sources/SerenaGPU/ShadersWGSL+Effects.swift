@@ -3,7 +3,7 @@ extension ShadersWGSL {
   /// `shimmer`, `liquidGlass` with polynomial `smin` smooth union, `audioBars`, and `custom`
   /// fallback) matching `MetalShaders+Effects.swift` and `SerenaRef/EffectEvaluator.swift`.
   package static var effectBodyWGSL: String {
-    "\(effectCoreWGSL)\n\(effectGlassAndBarsWGSL)"
+    "\(effectCoreWGSL)\n\(WebGPUGlass.source)\n\(effectBarsAndEntryWGSL)"
   }
 
   private static let effectCoreWGSL = #"""
@@ -145,7 +145,7 @@ extension ShadersWGSL {
         let d = sd_rounded(pt - (payload.rect.xy + h), h, payload.radii);
         return GlassSurface(d, payload.color0);
       }
-      let k = select(0.0, min(payload.params.y, 4096.0),
+      let base_k = select(0.0, min(payload.params.y, 4096.0),
         payload.params.y > 0.0 && payload.params.y < 1e20);
       var surface = GlassSurface(0.0, payload.color0);
       for (var i = 0u; i < count; i++) {
@@ -153,6 +153,11 @@ extension ShadersWGSL {
         let half_ext = r.zw * 0.5;
         let d = sd_rounded(pt - (r.xy + half_ext), half_ext, effect_uniform(3u * i + 1u));
         let tint = effect_uniform(3u * i + 2u);
+        // Coincident members of a morph share a boundary without widening it.
+        let raw = select(payload.bars0, payload.bars1, i >= 4u)[i & 3u];
+        let loss = select(0.0, min(raw, 1.0),
+          payload.header.x == EFFECT_LIQUID_GLASS && raw > 0.0 && raw < 1e20);
+        let k = base_k * (1.0 - loss);
         if (i == 0u || k == 0.0) {
           if (i == 0u || d < surface.d) { surface = GlassSurface(d, tint); }
         } else {
@@ -298,92 +303,7 @@ extension ShadersWGSL {
 }
 
 extension ShadersWGSL {
-  private static let effectGlassAndBarsWGSL = #"""
-    fn eff_liquid_glass(p: vec2<f32>, opacity: f32, place: vec4<f32>) -> vec4<f32> {
-      let surface = eff_glass_sdf(p);
-      let d = surface.d;
-      let cov = clamp(0.5 - d, 0.0, 1.0);
-      var shadow = vec4<f32>(0.0);
-      if (payload.shadow_color.a > 0.0 && cov < 1.0) {
-        let u = payload.shadow_params;
-        let sd = eff_glass_sdf(p - u.xy).d;
-        let extent = max(2.0 * u.z, 0.5);
-        shadow = payload.shadow_color * (smoothstep(-extent, extent, -sd) * (1.0 - cov));
-      }
-      if (cov <= 0.0) { return shadow * opacity; }
-
-      let eps = 0.75;
-      let gx = eff_glass_sdf(p + vec2<f32>(eps, 0.0)).d - eff_glass_sdf(p - vec2<f32>(eps, 0.0)).d;
-      let gy = eff_glass_sdf(p + vec2<f32>(0.0, eps)).d - eff_glass_sdf(p - vec2<f32>(0.0, eps)).d;
-      let glen = sqrt(gx * gx + gy * gy);
-      let n = select(vec2<f32>(0.0, -1.0), vec2<f32>(gx / glen, gy / glen), glen > 1e-4);
-
-      let bevel = clamp(select(14.0, payload.params.x, payload.params.x > 0.0), 2.0, 48.0);
-      let intensity = clamp(payload.timing.y, 0.0, 2.0);
-      let edge_depth = clamp(-d / bevel, 0.0, 1.0);
-      let slope = (1.0 - edge_depth) * (1.0 - edge_depth);
-      let refract_px = n * (-slope * bevel * 0.55 * intensity);
-      let disp_px = n * (slope * min(bevel * 0.14, 3.0) * intensity);
-
-      let frost = select(mix(0.35, 0.72, edge_depth), 0.25, payload.header.z == 1u);
-      let p_r = p + refract_px + disp_px;
-      let p_g = p + refract_px;
-      let p_b = p + refract_px - disp_px;
-      let sharp_r = eff_sample_place(backdrop_tex, place, p_r);
-      let sharp_g = eff_sample_place(backdrop_tex, place, p_g);
-      let sharp_b = eff_sample_place(backdrop_tex, place, p_b);
-      let blur_r = eff_sample_place(blurred_tex, place, p_r);
-      let blur_g = eff_sample_place(blurred_tex, place, p_g);
-      let blur_b = eff_sample_place(blurred_tex, place, p_b);
-      let refracted = vec4<f32>(
-        mix(sharp_r.r, blur_r.r, frost),
-        mix(sharp_g.g, blur_g.g, frost),
-        mix(sharp_b.b, blur_b.b, frost),
-        clamp(mix(sharp_g.a, blur_g.a, frost), 0.0, 1.0)
-      );
-
-      let tint = surface.tint;
-      let base_rgb = tint.rgb + refracted.rgb * (1.0 - tint.a);
-      let base_a = clamp(tint.a + refracted.a * (1.0 - tint.a), 0.0, 1.0);
-
-      let n3 = normalize(vec3<f32>(
-        n.x * slope * 1.15, n.y * slope * 1.15, max(1.0 - slope * 0.65, 0.25)));
-      let v3 = vec3<f32>(0.0, 0.0, 1.0);
-      let ndotv = clamp(n3.z, 0.0, 1.0);
-      let fresnel = 0.04 + 0.96 * eff_safe_pow(1.0 - ndotv, 4.0);
-      let rim_band = select(0.0, exp(-abs(d + 0.75) * 0.9), payload.color1.a > 0.0);
-      let dir_light = normalize(vec3<f32>(-0.45, -0.75, 0.48));
-      let dir_half = normalize(dir_light + v3);
-      let dir_spec = eff_safe_pow(max(dot(n3, dir_half), 0.0), 28.0) * (0.28 + 0.52 * slope);
-
-      var ptr_spec = 0.0;
-      var ptr_sheen = 0.0;
-      if (payload.params.z >= 0.0 && payload.params.z < 1e20
-        && payload.params.w >= 0.0 && payload.params.w < 1e20)
-      {
-        var ptr_box = payload.rect;
-        let ptr_uv = vec2<f32>(payload.params.z, payload.params.w);
-        let ptr_px = ptr_box.xy + ptr_uv * ptr_box.zw;
-        let to_ptr = ptr_px - p;
-        let ptr_dist = length(to_ptr);
-        let denom = max(min(ptr_box.z, ptr_box.w) * 0.85, 24.0);
-        let falloff = exp(-ptr_dist / denom);
-        let ptr_dir = normalize(vec3<f32>(to_ptr.x, to_ptr.y, max(bevel * 2.5, 28.0)));
-        let ptr_half = normalize(ptr_dir + v3);
-        ptr_spec = eff_safe_pow(max(dot(n3, ptr_half), 0.0), 18.0) * falloff * 0.65;
-        ptr_sheen = falloff * 0.14;
-      }
-      let spec = clamp(
-        (fresnel * 0.55 + rim_band * 0.32 + dir_spec + ptr_spec + ptr_sheen) * intensity,
-        0.0, 1.0
-      );
-      let rim_col = select(vec3<f32>(1.0), payload.color1.rgb, payload.color1.a > 0.001);
-      let out_a = clamp(max(base_a, spec), 0.0, 1.0);
-      let rgb = clamp(
-        base_rgb + rim_col * spec * (1.0 - base_rgb * 0.35), vec3<f32>(0.0), vec3<f32>(out_a));
-      return (vec4<f32>(rgb, out_a) * cov + shadow) * opacity;
-    }
-
+  private static let effectBarsAndEntryWGSL = #"""
     fn eff_fetch_bar(idx: i32) -> f32 {
       let q = idx >> 2u;
       let m = idx & 3;

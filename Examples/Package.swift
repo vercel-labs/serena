@@ -74,7 +74,7 @@ func appTarget(_ name: String) -> Target {
   )
 }
 
-let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio", "HubReference"]
+let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio", "HubReference", "Showcase"]
   .map { app in
     var dependencies: [Target.Dependency] = [
       .target(name: "Serena\(app)"),

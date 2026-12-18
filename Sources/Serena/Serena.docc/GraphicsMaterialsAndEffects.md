@@ -70,31 +70,92 @@ The loop advances the dash by one full period on the render thread. For a group 
 overlapping shapes, use `context.withLayer` to apply the current opacity and clip once.
 Transformations made inside the layer are local to that group.
 
-## Translucent Material and physical Liquid Glass
+## Translucent Material and Liquid Glass
 
-- **Backdrop-blurred ``Material``**: Apply `.background(.ultraThinMaterial)`, `.thinMaterial`, `.regularMaterial`, `.thickMaterial`, or `.ultraThickMaterial` for color-scheme-adaptive frosted surfaces powered by dual-filter linear blur.
-- **Physical ``Glass`` and ``GlassEffectContainer``**: Apply `.glassEffect(_:in:)` with ``Glass`` (`.regular`, `.clear`, `.identity`, `.tint(_:)`, `.interactive(_:)`) for refracted Liquid Glass surfaces with Fresnel highlights. Group adjacent glass elements inside ``GlassEffectContainer`` so neighboring surfaces blend smoothly via polynomial smooth-minimum (`smin`) fields:
+Apply `.background(.ultraThinMaterial)`, `.thinMaterial`, `.regularMaterial`, `.thickMaterial`,
+or `.ultraThickMaterial` for a frosted background. For edges that bend and reflect the
+surrounding content, use ``Glass``. Put `.glassEffect` after the padding and frame you want
+it to cover. The default surface uses regular glass and a capsule outline.
 
 ```swift
-GlassEffectContainer(spacing: 16) {
-  HStack(spacing: 12) {
-    Button("Play") { togglePlay() }
-      .padding(horizontal: 14, vertical: 8)
-      .glassEffect(.regular.interactive(), in: Capsule())
-      .id("glass-play-button")
-    Button("Share") { shareItem() }
-      .padding(horizontal: 14, vertical: 8)
-      .glassEffect(.regular.tint(theme.palette.accent), in: Capsule())
-      .id("glass-share-button")
+Text("Listen now").padding().glassEffect()
+Text("Chapter 3").padding().glassEffect(.clear, in: .rect(cornerRadius: 16))
+Image(systemName: "star").padding()
+  .glassEffect(.regular.tint(.indigo).interactive(), in: .circle)
+```
+
+Regular glass softens fine detail while retaining sharp reflections at the edge. Clear glass
+reveals more of the scene behind it, so check the foreground contrast over your actual content.
+Use `.identity` to conditionally turn off the effect and `.tint(nil)` to remove a tint.
+An interactive surface responds to the pointer. Give it an action separately, or use a button.
+
+### Buttons
+
+Use `.buttonStyle(.glass)` for a standard action or `.buttonStyle(.glass(.clear))` to select
+a material. A prominent glass button uses the current tint for its background. These styles
+retain button actions, focus, keyboard navigation, and disabled state.
+
+```swift
+Button("Edit") { edit() }.buttonStyle(.glass)
+Button("Save") { save() }
+  .buttonStyle(.glassProminent)
+  .buttonBorderShape(.roundedRectangle(radius: 14))
+  .tint(.indigo)
+```
+
+### Join and animate surfaces
+
+A ``GlassEffectContainer`` sets the distance at which neighboring shapes start to merge.
+The stack sets the actual space between views. Give each moving surface a stable ID in
+one ``Namespace``. The example below blends two tools at rest because the gap between
+them is smaller than the container spacing.
+
+```swift
+struct Tools: View {
+  @Namespace private var group
+  @State private var expanded = false
+
+  var body: some View {
+    VStack(spacing: 16) {
+      GlassEffectContainer(spacing: 24) {
+        HStack(spacing: 12) {
+          Image(systemName: "sun").padding()
+            .glassEffect().glassEffectID("sun", in: group)
+          if expanded {
+            Image(systemName: "moon").padding()
+              .glassEffect().glassEffectID("moon", in: group)
+              .glassEffectTransition(.matchedGeometry)
+          }
+        }
+      }
+      Button(expanded ? "Collapse" : "Expand") {
+        withAnimation { expanded.toggle() }
+      }
+      .buttonStyle(.glass)
+    }
   }
 }
 ```
 
-For a continuous surface, place up to eight siblings in one group. Zero spacing
-keeps the surfaces separate. Supply `border: false` or `shadow: false` on
-`.glassEffect` when the enclosing control provides those details. Use
-``MetaballBackdrop`` for a single-color bridge among bubbles at known local
-positions. Each bubble can be a circle or a rounded rectangle.
+The default `.matchedGeometry` transition uses a nearby surface as the starting or ending
+shape. A matching ID also lets a surface move between different branches. Use `.materialize`
+to bring in the material and fade the content in place, or `.identity` to skip the glass
+transition. The effect ID is separate from the view's `.id` and its control state.
+
+To give several controls a single outline even across a wide gap, add
+`.glassEffectUnion(id: "tools", namespace: group)` to their common stack or to each surface.
+Keep the same variant, shape, and chrome within a union. Use an optional ID to switch
+between a fixed union and proximity blending. Zero container spacing disables proximity
+blending. Each smooth group supports up to eight compatible surfaces. Different clips and
+isolated layers can split a group. Custom paths use a mask and render separately.
+
+Use `border: false` or `shadow: false` on `.glassEffect` when the surrounding control
+already provides that detail. For a single-color bridge between circles or rounded
+rectangles at known positions, use ``MetaballBackdrop``.
+
+Run the interactive scene with
+`swift run --package-path Examples serena-showcase --window --scene liquid-glass`.
+Choose **Unite** to see a shared outline and **Collapse** to compare the transitions.
 
 ### Isolate a knockout
 

@@ -364,3 +364,48 @@ extension EffectsParityTests {
     ]
   }
 }
+
+extension EffectsParityTests {
+  @Test(
+    "WebGPU preserves the clear lens and adaptive tinted shadow during materialization",
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
+  )
+  func clearAndTintedGlassWebGPUParity() throws {
+    let clear = GPUEffectPayload(
+      rect: SIMD4(32, 12, 192, 40), radii: SIMD4(repeating: 20), kind: .liquidGlass,
+      phase: .backdrop, style: GlassVisualStyle.clear.rawValue, intensity: 1.35, radius: 10,
+      params: SIMD4(14, 0, 0.125, 0.5), color0: Color.white.opacity(0.045).simd,
+      color1: Color.white.simd)
+    let tinted = GPUEffectPayload(
+      rect: SIMD4(32, 68, 192, 40), radii: SIMD4(repeating: 20), kind: .liquidGlass,
+      phase: .backdrop, style: GlassVisualStyle.tinted.rawValue, intensity: 0.6, radius: 18,
+      params: SIMD4(14, 0, -1, -1), color0: Color.blue.opacity(0.42).simd,
+      color1: Color.white.simd, shadowColor: SIMD4(0, 0, 0, 0.2), shadowParams: SIMD4(0, 2, 8, 0))
+    let instances =
+      makeBackdropStripes()
+      + [.effect(payloadIndex: 0, payload: clear), .effect(payloadIndex: 1, payload: tinted)]
+    let (frame, _, diff) = try renderWebGPUAndRef(
+      width: 256, height: 128, instances: instances, payloads: [clear, tinted])
+    #expect(diff.maxChannelDelta <= 2)
+    #expect(frame.pixel(x: 90, y: 88).b > frame.pixel(x: 90, y: 32).b)
+  }
+
+  @Test(
+    "WebGPU applies the eighth member’s partial smoothing independently",
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
+  )
+  func morphSmoothing() throws {
+    let glass = GPUEffectPayload(
+      rect: SIMD4(32, 24, 64, 48), radii: SIMD4(repeating: 24), kind: .liquidGlass,
+      phase: .backdrop, params: SIMD4(14, 32, -1, -1), color0: Color.white.simd,
+      bars0: SIMD4(0, 1, 1, 1), bars1: SIMD4(1, 1, 1, 0.5))
+    let members = (0..<8).flatMap { _ in [glass.rect, glass.radii, glass.color0] }
+    let (frame, _, diff) = try renderWebGPUAndRef(
+      width: 128, height: 96, clearColor: .zero,
+      instances: [.effect(payloadIndex: 0, payload: glass)], payloads: [glass], members: members)
+    #expect(diff.maxChannelDelta <= 2)
+    // At equal distances a smooth union expands by k/4, here (32 * 0.5) / 4 = 4.
+    #expect(frame.pixel(x: 64, y: 20).a > 0)
+    #expect(frame.pixel(x: 64, y: 19) == .clear)
+  }
+}

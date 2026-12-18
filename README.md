@@ -218,6 +218,7 @@ swift run --package-path Examples serena-studio --window --live-git
 swift run --package-path Examples serena-agent-workspace --window
 swift run --package-path Examples serena-hub-reference --window
 swift run --package-path Examples serena-showcase --window --inspector-sock /tmp/serena.sock
+swift run --package-path Examples serena-showcase --window --scene liquid-glass
 
 # Capture settled screenshots without opening a window
 swift run --package-path Examples serena-trail --scene ridge --size 1280x800 --snap /tmp/trail.png --settle

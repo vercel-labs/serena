@@ -116,8 +116,9 @@ package final class RenderPipeline {
     motionScene.drainCompletionEvents()
   }
 
-  package func setPointerPosition(_ position: SIMD2<Float>?) {
-    encoder.setPointerPosition(position)
+  @discardableResult
+  package func setPointerPosition(_ position: SIMD2<Float>?, pressed: Bool = false) -> Bool {
+    encoder.setPointerPosition(position, pressed: pressed)
   }
 
   package func resetTrace(hz: Double? = nil) {
@@ -236,11 +237,10 @@ package final class RenderPipeline {
   /// A field's independently panned text leaf may not be under the pointer. Snapshot its
   /// presentation with the pick so a render-only frame cannot change the coordinate space.
   package func pickPointer(
-    at point: SIMD2<Float>, lastPosition: SIMD2<Float>?, includePresentation: Bool
-  ) -> (PickResult, [HitEntry]) {
-    setPointerPosition(lastPosition)
-    let result = pick(at: point)
-    return (result, includePresentation ? hitEntries : [])
+    at point: SIMD2<Float>, lastPosition: SIMD2<Float>?, pressed: Bool, includePresentation: Bool
+  ) -> (PickResult, [HitEntry], needsPresent: Bool) {
+    let redraw = setPointerPosition(lastPosition, pressed: pressed)
+    return (pick(at: point), includePresentation ? hitEntries : [], redraw)
   }
 
   /// Exports recorded `MotionTrace` frames as motion-lint JSONL.

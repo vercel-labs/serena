@@ -23,6 +23,10 @@ package struct NodeEffectSpec: Sendable, Equatable {
   package var liveBars: LiveBars?
   package var glassContainerID: NodeID?
   package var glassContainerSpacing: Float
+  package var glassEffectID: GlassEffectKey?
+  package var glassUnionID: GlassEffectKey?
+  package var glassTransition: GlassTransitionMode
+  package var glassShape: GlassShapeKind
   package var metaballs: [SIMD4<Float>]
   package var isInteractiveGlass: Bool
   package var animated: Bool
@@ -48,6 +52,10 @@ package struct NodeEffectSpec: Sendable, Equatable {
     liveBars: LiveBars? = nil,
     glassContainerID: NodeID? = nil,
     glassContainerSpacing: Float = 0.0,
+    glassEffectID: GlassEffectKey? = nil,
+    glassUnionID: GlassEffectKey? = nil,
+    glassTransition: GlassTransitionMode = .matchedGeometry,
+    glassShape: GlassShapeKind = .roundedRect,
     metaballs: [SIMD4<Float>] = [],
     isInteractiveGlass: Bool = false,
     animated: Bool = false
@@ -71,6 +79,10 @@ package struct NodeEffectSpec: Sendable, Equatable {
     self.auxiliary1 = auxiliary1
     self.liveBars = liveBars
     self.glassContainerID = glassContainerID
+    self.glassEffectID = glassEffectID
+    self.glassUnionID = glassUnionID
+    self.glassTransition = glassTransition
+    self.glassShape = glassShape
     self.metaballs = metaballs
     self.glassContainerSpacing =
       glassContainerSpacing.isFinite ? max(glassContainerSpacing, 0.0) : 0.0
@@ -111,6 +123,10 @@ package struct NodeEffectSpec: Sendable, Equatable {
       && lhs.liveBars === rhs.liveBars
       && lhs.glassContainerID == rhs.glassContainerID
       && lhs.glassContainerSpacing == rhs.glassContainerSpacing
+      && lhs.glassEffectID == rhs.glassEffectID
+      && lhs.glassUnionID == rhs.glassUnionID
+      && lhs.glassTransition == rhs.glassTransition
+      && lhs.glassShape == rhs.glassShape
       && lhs.metaballs == rhs.metaballs
       && lhs.isInteractiveGlass == rhs.isInteractiveGlass
       && lhs.animated == rhs.animated
