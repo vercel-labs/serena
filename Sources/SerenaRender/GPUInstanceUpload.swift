@@ -76,10 +76,47 @@ package final class GPUInstanceUpload {
   }
 }
 
-/// Limit queue writes even for highly fragmented edits. Compare whole blocks first, then
-/// refine only dirty blocks to exact records. The 128-byte shader ABI has no padding;
-/// numeric equality would mishandle signed zero and packed NaN payloads.
+/// Damage and upload planning compare the same padding-free, 128-byte shader records.
+/// Layer cache keys occupy float lanes, including signed zeros and NaN bit patterns.
+/// Skip equal blocks, refine dirty blocks to individual records, then visit either tail.
 @safe
+struct GPUInstanceDifferences {
+  private var cursor = 0
+  private var blockEnd = 0
+
+  /// Pass the same spans on each call. Records before the cursor can be retired.
+  mutating func next(in current: Span<GPUInstance>, against previous: Span<GPUInstance>) -> Int? {
+    let shared = min(current.count, previous.count)
+    while cursor < shared {
+      if cursor == blockEnd {
+        blockEnd = min(cursor + 32, shared)
+        if Self.equal(current, previous, in: cursor..<blockEnd) {
+          cursor = blockEnd
+          continue
+        }
+      }
+      let index = cursor
+      cursor += 1
+      if !Self.equal(current, previous, in: index..<cursor) { return index }
+    }
+    guard cursor < max(current.count, previous.count) else { return nil }
+    cursor += 1
+    return cursor - 1
+  }
+
+  private static func equal(
+    _ current: Span<GPUInstance>, _ previous: Span<GPUInstance>, in range: Range<Int>
+  ) -> Bool {
+    current.extracting(range).withUnsafeBufferPointer { lhs in
+      previous.extracting(range).withUnsafeBufferPointer { rhs in
+        guard let a = lhs.baseAddress, let b = rhs.baseAddress else { return false }
+        return unsafe memcmp(a, b, range.count * MemoryLayout<GPUInstance>.stride) == 0
+      }
+    }
+  }
+}
+
+/// Limit queue writes even for highly fragmented edits.
 private struct InstanceChanges {
   var ranges: InlineArray<16, Range<Int>> = .init(repeating: 0..<0)
   var count = 0
@@ -90,44 +127,27 @@ private struct InstanceChanges {
     _ source: Span<GPUInstance>, against previous: Span<GPUInstance>, offset: Int
   ) -> Bool {
     guard !source.isEmpty else { return true }
-    let stride = MemoryLayout<GPUInstance>.stride
-    return source.withUnsafeBufferPointer { current in
-      previous.withUnsafeBufferPointer { old in
-        guard let lhs = current.baseAddress, let rhs = old.baseAddress else { return false }
-        var start = 0
-        while start < source.count {
-          let end = min(start + 32, source.count)
-          if unsafe memcmp(
-            lhs.advanced(by: start), rhs.advanced(by: offset + start), (end - start) * stride
-          ) != 0 {
-            for i in start..<end {
-              let index = i + offset
-              if unsafe memcmp(lhs.advanced(by: i), rhs.advanced(by: index), stride) == 0 {
-                continue
-              }
-              // Prefer one bulk copy to rewriting dense animations record by record.
-              changed += 1
-              if changed > max(8, previous.count / 4) { return false }
-              // A kind change or multiple displaced primitives may indicate a reorder or
-              // list jump. Stable positions are always verified by bytes, never a hash.
-              if source[i].params.y != previous[index].params.y { return false }
-              if source[i].rect != previous[index].rect {
-                if moved { return false }
-                moved = true
-              }
-              if count > 0, ranges[count - 1].upperBound == index {
-                ranges[count - 1] = ranges[count - 1].lowerBound..<(index + 1)
-              } else {
-                guard count < ranges.count else { return false }
-                ranges[count] = index..<(index + 1)
-                count += 1
-              }
-            }
-          }
-          start = end
-        }
-        return true
+    let baseline = previous.extracting(offset..<(offset + source.count))
+    var differences = GPUInstanceDifferences()
+    while let i = differences.next(in: source, against: baseline) {
+      let index = i + offset
+      // Prefer one bulk copy to rewriting dense animations record by record.
+      changed += 1
+      if changed > max(8, previous.count / 4) { return false }
+      // A kind change or multiple displaced primitives may indicate a reorder or list jump.
+      if source[i].params.y != baseline[i].params.y { return false }
+      if source[i].rect != baseline[i].rect {
+        if moved { return false }
+        moved = true
+      }
+      if count > 0, ranges[count - 1].upperBound == index {
+        ranges[count - 1] = ranges[count - 1].lowerBound..<(index + 1)
+      } else {
+        guard count < ranges.count else { return false }
+        ranges[count] = index..<(index + 1)
+        count += 1
       }
     }
+    return true
   }
 }

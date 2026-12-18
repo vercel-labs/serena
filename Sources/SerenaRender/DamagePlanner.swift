@@ -11,6 +11,7 @@ package enum WholeFrameReason: Sendable, Equatable {
   case turnedLayerPresent
   case blurredLayerPresent
   case unbalancedLayers
+  case layerStructureChanged
   case invalidated
 }
 
@@ -37,34 +38,22 @@ package enum KeptDraw: Sendable, Equatable {
   }
 }
 
-/// Partial-damage dirty-rect planner (`maxRects = 4`) mirroring Rune's `damaged.rs` + `cull.rs`.
-///
-/// Diffs current vs previous frame `Span<GPUInstance>`, coalesces up to 4 dirty `PixelRect`s, and
-/// falls back to `.whole(reason:)` on first frame, viewport changes, unsupported clears, or
-/// blur/effect/turned layers.
+/// Retains a clean instance baseline for incremental damage. A frame with a dynamic source
+/// or an unsupported layer must draw in full, including the frame that removes the hazard.
 package struct DamagePlanner: ~Copyable {
   package static let maxRects = 4
   package static let bleedPadding = 2
   package static let mergeProximity = 8
   package static let cullGapBridge = 16
 
-  private var previousInstances: [GPUInstance]
-  private var previousViewport: SIMD2<Float>
-  private var previousClearColor: SIMD4<Float>
-  private var previousGlobalsFlags: SIMD4<Float>
+  private var previousInstances = UniqueArray<GPUInstance>()
+  private var previousViewport: SIMD2<Float> = .zero
+  private var previousClearColor: SIMD4<Float> = .zero
+  private var previousGlobalsFlags: SIMD4<Float> = .zero
   private var previousHazard: WholeFrameReason?
-  private var hasBaseline: Bool
-  private var explicitlyInvalidated: Bool
+  private var missingBaseline: WholeFrameReason? = .firstFrame
 
-  package init() {
-    self.previousInstances = []
-    self.previousViewport = .zero
-    self.previousClearColor = .zero
-    self.previousGlobalsFlags = .zero
-    self.previousHazard = nil
-    self.hasBaseline = false
-    self.explicitlyInvalidated = false
-  }
+  package init() {}
 
   /// Whether a scissored partial-damage clear supports `clearColor` (opaque or transparent black).
   package static func supportsPartialClear(_ clearColor: SIMD4<Float>) -> Bool {
@@ -73,10 +62,9 @@ package struct DamagePlanner: ~Copyable {
 
   /// Marks the retained baseline stale so the next planned frame redraws whole.
   package mutating func invalidate() {
-    hasBaseline = false
-    explicitlyInvalidated = true
+    missingBaseline = .invalidated
     previousHazard = nil
-    previousInstances.removeAll(keepingCapacity: true)
+    previousInstances.removeAll()
   }
 
   /// Plans either `.partial([PixelRect])` (`<= 4` coalesced dirty rects) or `.whole(reason:)`.
@@ -86,50 +74,61 @@ package struct DamagePlanner: ~Copyable {
     globalsFlags: SIMD4<Float> = .zero,
     instances: Span<GPUInstance>
   ) -> KeptDraw {
+    let forced = wholeFrameHazard(
+      viewport: viewport, clearColor: clearColor, globalsFlags: globalsFlags)
+    let canDiff = forced == nil && previousHazard == nil
+    var differences = GPUInstanceDifferences()
+    var next = canDiff ? differences.next(in: instances, against: previousInstances.span) : nil
+    // Equal records inherit the clean baseline's hazard check.
+    if canDiff && next == nil { return .partial([]) }
+
+    let hazard = Self.scanInstanceHazards(instances)
+    if let reason = forced ?? hazard ?? previousHazard {
+      previousViewport = viewport
+      previousClearColor = clearColor
+      previousGlobalsFlags = globalsFlags
+      previousHazard = hazard
+      missingBaseline = nil
+      previousInstances.removeAll()
+      if hazard == nil { previousInstances.append(copying: instances) }
+      return .whole(reason: reason)
+    }
+
     let width = clampedInt(viewport.x.rounded(.down), min: 0, max: 1_073_741_824)
     let height = clampedInt(viewport.y.rounded(.down), min: 0, max: 1_073_741_824)
-    let currentInstanceHazard = scanInstanceHazards(instances)
-
-    if let hazard = wholeFrameHazard(
-      viewport: viewport,
-      clearColor: clearColor,
-      globalsFlags: globalsFlags,
-      currentInstanceHazard: currentInstanceHazard
-    ) {
-      storeSnapshot(
-        viewport: viewport, clearColor: clearColor, globalsFlags: globalsFlags,
-        instances: instances, hazard: currentInstanceHazard
-      )
-      return .whole(reason: hazard)
+    var dirty = DamageAccumulator(width: width, height: height)
+    let sharedCount = min(previousInstances.count, instances.count)
+    var coveredUntil = 0
+    while let index = next {
+      next = differences.next(in: instances, against: previousInstances.span)
+      let covered = index < coveredUntil
+      let before = Self.patch(
+        in: previousInstances.span, at: index, width, height, covered: covered, nextChange: next)
+      let after = Self.patch(
+        in: instances, at: index, width, height, covered: covered, nextChange: next)
+      // Moving a boundary or toggling a mask can affect unchanged siblings. Once all shared
+      // markers agree, both balanced streams meet at depth zero and the suffix is independent.
+      if index < sharedCount, before.marker != after.marker || before.end != after.end {
+        previousInstances.removeAll()
+        previousInstances.append(copying: instances)
+        return .whole(reason: .layerStructureChanged)
+      }
+      // A changed layer already measured its entire subtree. Still validate every changed
+      // descendant's marker and advance the baseline without walking nested subtrees again.
+      if !covered {
+        coveredUntil = max(before.end, after.end)
+        dirty.insert(before.bounds)
+        dirty.insert(after.bounds)
+      }
+      // Layer bounds look forward only. Both the diff and bounds scans have retired this slot.
+      if index < sharedCount { previousInstances[index] = instances[index] }
     }
-
-    if isIdenticalToBaseline(instances) {
-      return .partial([])
+    if instances.count > previousInstances.count {
+      previousInstances.append(copying: instances.extracting(previousInstances.count...))
+    } else if instances.count < previousInstances.count {
+      previousInstances.removeLast(previousInstances.count - instances.count)
     }
-
-    if let prevHazard = previousHazard {
-      storeSnapshot(
-        viewport: viewport, clearColor: clearColor, globalsFlags: globalsFlags,
-        instances: instances, hazard: nil
-      )
-      return .whole(reason: prevHazard)
-    }
-
-    let dirty = collectDirtyRects(
-      previous: previousInstances,
-      current: instances,
-      width: width,
-      height: height
-    )
-    let coalesced = Self.coalesce(rects: dirty, viewportWidth: width, viewportHeight: height)
-    Self.copySpan(instances, into: &previousInstances)
-    previousViewport = viewport
-    previousClearColor = clearColor
-    previousGlobalsFlags = globalsFlags
-    previousHazard = nil
-    hasBaseline = true
-    explicitlyInvalidated = false
-    return .partial(coalesced)
+    return .partial(dirty.finish())
   }
 
   /// Coalesces arbitrary dirty `PixelRect`s into at most `maxRects` (4) clamped rectangles.
@@ -139,96 +138,59 @@ package struct DamagePlanner: ~Copyable {
     viewportHeight: Int
   ) -> [PixelRect] {
     guard viewportWidth > 0 && viewportHeight > 0 else { return [] }
-    var merged: [PixelRect] = []
-    merged.reserveCapacity(min(rects.count, 32))
-    var totalBounds = PixelRect(x0: 0, y0: 0, x1: 0, y1: 0)
-    for rawIdx in rects.indices {
-      let raw = rects[rawIdx]
-      guard !raw.isEmpty else { continue }
-      var candidate = PixelRect(
-        x0: max(raw.x0 - bleedPadding, 0),
-        y0: max(raw.y0 - bleedPadding, 0),
-        x1: min(raw.x1 + bleedPadding, viewportWidth),
-        y1: min(raw.y1 + bleedPadding, viewportHeight)
-      )
-      guard !candidate.isEmpty else { continue }
-      totalBounds = unionRect(totalBounds, candidate)
-      var idx = 0
-      while idx < merged.count {
-        if areNear(merged[idx], candidate) {
-          candidate = unionRect(candidate, merged.remove(at: idx))
-          idx = 0
-        } else {
-          idx += 1
-        }
-      }
-      merged.append(candidate)
-      if merged.count > 32 {
-        for remIdx in (rawIdx + 1)..<rects.count {
-          let rem = rects[remIdx]
-          guard !rem.isEmpty else { continue }
-          let c = PixelRect(
-            x0: max(rem.x0 - bleedPadding, 0),
-            y0: max(rem.y0 - bleedPadding, 0),
-            x1: min(rem.x1 + bleedPadding, viewportWidth),
-            y1: min(rem.y1 + bleedPadding, viewportHeight)
-          )
-          totalBounds = unionRect(totalBounds, c)
-        }
-        return totalBounds.isEmpty ? [] : [totalBounds]
-      }
-    }
-    while merged.count > maxRects {
-      mergeClosestPair(in: &merged)
-    }
-    return merged
+    var dirty = DamageAccumulator(width: viewportWidth, height: viewportHeight)
+    for rect in rects { dirty.insert(rect) }
+    return dirty.finish()
   }
 
-  /// Culls `instances` against each dirty rect (1 px extra bleed, bridging gaps `<= 16`).
+  /// Culls each complete layer or primitive against all damage rects in painter order.
   package static func cullInstances(
     instances: Span<GPUInstance>,
     to rects: [PixelRect],
     viewport: SIMD2<Float>
   ) -> [[Range<Int>]] {
+    guard !rects.isEmpty else { return [] }
     let width = clampedInt(viewport.x.rounded(.down), min: 0, max: 1_073_741_824)
     let height = clampedInt(viewport.y.rounded(.down), min: 0, max: 1_073_741_824)
-    guard !rects.isEmpty && instances.count > 0 else {
-      return rects.map { _ in [] }
-    }
-    let units = buildUnits(from: instances, width: width, height: height)
-    return rects.map { dirty in
-      var runs: [Range<Int>] = []
-      for (unitRange, bounds) in units {
-        let touches =
-          !bounds.isEmpty && (bounds.x0 - 1) < dirty.x1 && dirty.x0 < (bounds.x1 + 1)
-          && (bounds.y0 - 1) < dirty.y1 && dirty.y0 < (bounds.y1 + 1)
-        if !touches { continue }
-        if let last = runs.last, unitRange.lowerBound - last.upperBound <= cullGapBridge {
-          runs[runs.count - 1] = last.lowerBound..<unitRange.upperBound
+    var runs = [[Range<Int>]](repeating: [], count: rects.count)
+    var cursor = 0
+    while cursor < instances.count {
+      let start = cursor
+      let kind = PinnedSpanPlanner.decodeKind(instances[start])
+      let unit = drawUnit(in: instances, at: start, kind: kind, width, height)
+      cursor = unit.end
+      let bounds = unit.bounds
+      guard !bounds.isEmpty else { continue }
+      for index in rects.indices {
+        let dirty = rects[index]
+        // Include one pixel of bleed at every edge.
+        guard bounds.x0 <= dirty.x1, dirty.x0 <= bounds.x1,
+          bounds.y0 <= dirty.y1, dirty.y0 <= bounds.y1
+        else { continue }
+        if let last = runs[index].last, start - last.upperBound <= cullGapBridge {
+          runs[index][runs[index].count - 1] = last.lowerBound..<cursor
         } else {
-          runs.append(unitRange)
+          runs[index].append(start..<cursor)
         }
       }
-      return runs
     }
+    return runs
   }
 
   private func wholeFrameHazard(
     viewport: SIMD2<Float>,
     clearColor: SIMD4<Float>,
-    globalsFlags: SIMD4<Float>,
-    currentInstanceHazard: WholeFrameReason?
+    globalsFlags: SIMD4<Float>
   ) -> WholeFrameReason? {
-    if explicitlyInvalidated { return .invalidated }
-    if !hasBaseline { return .firstFrame }
+    if let missingBaseline { return missingBaseline }
     if viewport != previousViewport { return .viewportChanged }
     if clearColor != previousClearColor { return .clearColorChanged }
     if globalsFlags != previousGlobalsFlags { return .globalsFlagsChanged }
     if !Self.supportsPartialClear(clearColor) { return .unsupportedClearColor }
-    return currentInstanceHazard
+    return nil
   }
 
-  private func scanInstanceHazards(_ instances: Span<GPUInstance>) -> WholeFrameReason? {
+  private static func scanInstanceHazards(_ instances: Span<GPUInstance>) -> WholeFrameReason? {
     var depth = 0
     for idx in 0..<instances.count {
       let inst = instances[idx]
@@ -263,117 +225,62 @@ package struct DamagePlanner: ~Copyable {
     }
     return depth == 0 ? nil : .unbalancedLayers
   }
-
-  private func isIdenticalToBaseline(_ instances: Span<GPUInstance>) -> Bool {
-    guard previousInstances.count == instances.count else { return false }
-    for idx in 0..<instances.count where previousInstances[idx] != instances[idx] {
-      return false
-    }
-    return true
-  }
-
-  private mutating func storeSnapshot(
-    viewport: SIMD2<Float>,
-    clearColor: SIMD4<Float>,
-    globalsFlags: SIMD4<Float>,
-    instances: Span<GPUInstance>,
-    hazard: WholeFrameReason?
-  ) {
-    Self.copySpan(instances, into: &previousInstances)
-    previousViewport = viewport
-    previousClearColor = clearColor
-    previousGlobalsFlags = globalsFlags
-    previousHazard = hazard
-    hasBaseline = true
-    explicitlyInvalidated = false
-  }
 }
 
 extension DamagePlanner {
-  private static func copySpan(_ instances: Span<GPUInstance>, into target: inout [GPUInstance]) {
-    target.removeAll(keepingCapacity: true)
-    target.reserveCapacity(instances.count)
-    for idx in 0..<instances.count {
-      target.append(instances[idx])
-    }
+  private enum LayerMarker {
+    case begin, mask, end
   }
 
-  private func collectDirtyRects(
-    previous: [GPUInstance],
-    current: Span<GPUInstance>,
-    width: Int,
-    height: Int
-  ) -> [PixelRect] {
-    let total = max(previous.count, current.count)
-    var dirty: [PixelRect] = []
-    for idx in 0..<total {
-      let same = idx < previous.count && idx < current.count && previous[idx] == current[idx]
-      if same { continue }
-      if idx < previous.count {
-        let b = Self.patchedBounds(in: previous.span, at: idx, width: width, height: height)
-        if !b.isEmpty { dirty.append(b) }
+  private static let emptyBounds = PixelRect(x0: 0, y0: 0, x1: 0, y1: 0)
+
+  private static func patch(
+    in instances: Span<GPUInstance>, at index: Int, _ width: Int, _ height: Int,
+    covered: Bool, nextChange: Int?
+  ) -> (marker: LayerMarker?, end: Int, bounds: PixelRect) {
+    guard index < instances.count else { return (nil, index + 1, emptyBounds) }
+    let first = instances[index]
+    let kind = PinnedSpanPlanner.decodeKind(first)
+    let marker: LayerMarker? =
+      switch kind {
+      case .layer: first.layerBlendMode == .destinationIn ? .mask : .begin
+      case .layerEnd: .end
+      default: nil
       }
-      if idx < current.count {
-        let b = Self.patchedBounds(in: current, at: idx, width: width, height: height)
-        if !b.isEmpty { dirty.append(b) }
-      }
+    guard !covered else { return (marker, index + 1, emptyBounds) }
+    let unit = drawUnit(in: instances, at: index, kind: kind, width, height)
+    // Only a change confined to the composite can use its clip. For changes below it,
+    // keep the entire union so the enclosing patch covers every changed descendant.
+    guard kind == .layer, first.clip != GPUInstance.noClip, (nextChange ?? unit.end) >= unit.end
+    else {
+      return (marker, unit.end, unit.bounds)
     }
-    return dirty
+    let clip = clipPixelRect(first.clip, width: width, height: height)
+    return (marker, unit.end, unit.bounds.intersected(with: clip))
   }
 
-  private static func buildUnits(
-    from instances: Span<GPUInstance>,
-    width: Int,
-    height: Int
-  ) -> [(Range<Int>, PixelRect)] {
-    var units: [(Range<Int>, PixelRect)] = []
-    units.reserveCapacity(instances.count)
-    var idx = 0
-    while idx < instances.count {
-      let start = idx
-      var bounds = instanceBounds(instances[idx], width: width, height: height)
-      if PinnedSpanPlanner.decodeKind(instances[idx]) == .layer {
-        var depth = 1
-        while depth > 0 && idx + 1 < instances.count {
-          idx += 1
-          bounds = unionRect(bounds, instanceBounds(instances[idx], width: width, height: height))
-          let kind = PinnedSpanPlanner.decodeKind(instances[idx])
-          if kind == .layer { depth += 1 } else if kind == .layerEnd { depth -= 1 }
-        }
-      }
-      idx += 1
-      units.append((start..<idx, bounds))
-    }
-    return units
-  }
-
-  private static func patchedBounds(
-    in instances: Span<GPUInstance>,
-    at index: Int,
-    width: Int,
-    height: Int
-  ) -> PixelRect {
-    let inst = instances[index]
-    var bounds = instanceBounds(inst, width: width, height: height)
-    guard PinnedSpanPlanner.decodeKind(inst) == .layer else { return bounds }
-    var depth = 1
+  private static func drawUnit(
+    in instances: Span<GPUInstance>, at index: Int, kind: PrimitiveKind?, _ width: Int,
+    _ height: Int
+  ) -> (end: Int, bounds: PixelRect) {
+    var bounds = instanceBounds(instances[index], kind: kind, width: width, height: height)
     var cursor = index + 1
+    guard kind == .layer else { return (cursor, bounds) }
+    var depth = 1
     while depth > 0 && cursor < instances.count {
       let child = instances[cursor]
-      bounds = unionRect(bounds, instanceBounds(child, width: width, height: height))
-      let k = PinnedSpanPlanner.decodeKind(child)
-      if k == .layer { depth += 1 } else if k == .layerEnd { depth -= 1 }
+      let kind = PinnedSpanPlanner.decodeKind(child)
+      bounds = bounds.union(instanceBounds(child, kind: kind, width: width, height: height))
+      if kind == .layer { depth += 1 } else if kind == .layerEnd { depth -= 1 }
       cursor += 1
     }
-    if inst.clip != GPUInstance.noClip && !bounds.isEmpty {
-      let clipRect = clipPixelRect(inst.clip, width: width, height: height)
-      bounds = bounds.intersected(with: clipRect)
-    }
-    return bounds
+    return (cursor, bounds)
   }
 
-  private static func instanceBounds(_ inst: GPUInstance, width: Int, height: Int) -> PixelRect {
-    guard let kind = PinnedSpanPlanner.decodeKind(inst) else {
+  private static func instanceBounds(
+    _ inst: GPUInstance, kind: PrimitiveKind?, width: Int, height: Int
+  ) -> PixelRect {
+    guard let kind else {
       return PixelRect(x0: 0, y0: 0, x1: 0, y1: 0)
     }
     let world: SIMD4<Float>?
@@ -455,38 +362,5 @@ extension DamagePlanner {
 
   private static func clampCoord(_ value: Float, maxVal: Int) -> Int {
     clampedInt(value, min: 0, max: maxVal)
-  }
-
-  private static func areNear(_ a: PixelRect, _ b: PixelRect) -> Bool {
-    a.x0 <= b.x1 + mergeProximity && b.x0 <= a.x1 + mergeProximity
-      && a.y0 <= b.y1 + mergeProximity && b.y0 <= a.y1 + mergeProximity
-  }
-
-  private static func unionRect(_ a: PixelRect, _ b: PixelRect) -> PixelRect {
-    if a.isEmpty { return b }
-    if b.isEmpty { return a }
-    return PixelRect(
-      x0: min(a.x0, b.x0), y0: min(a.y0, b.y0), x1: max(a.x1, b.x1), y1: max(a.y1, b.y1))
-  }
-
-  private static func mergeClosestPair(in rects: inout [PixelRect]) {
-    var bestI = 0
-    var bestJ = 1
-    var bestWaste = Int.max
-    for i in 0..<rects.count {
-      for j in (i + 1)..<rects.count {
-        let u = unionRect(rects[i], rects[j])
-        let waste =
-          u.width * u.height - rects[i].width * rects[i].height - rects[j].width * rects[j].height
-        if waste < bestWaste {
-          bestWaste = waste
-          bestI = i
-          bestJ = j
-        }
-      }
-    }
-    let merged = unionRect(rects[bestI], rects[bestJ])
-    rects.remove(at: bestJ)
-    rects[bestI] = merged
   }
 }
