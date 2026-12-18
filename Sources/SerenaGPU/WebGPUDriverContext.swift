@@ -64,13 +64,12 @@ internal final class DeviceErrorSink: Sendable {
 
 /// `@safe` owner of live `wgpu-native` Instance, Adapter, Device, and Queue handles.
 ///
-/// Retains `WebGPULibraryBox` so all WGPU handles are deterministically released before `dlclose`.
+/// Retains `WebGPUProvider` so all WGPU handles are deterministically released before `dlclose`.
 @safe
 internal final class WebGPUContext: Sendable {
   internal static let maxPollIterations = 5_000
 
-  let libraryBox: WebGPULibraryBox
-  let procs: WebGPUNativeProcs
+  let procs: WebGPUProvider
   let instance: InstanceHandle
   let adapter: AdapterHandle
   let device: DeviceHandle
@@ -82,44 +81,39 @@ internal final class WebGPUContext: Sendable {
   let supportsTimestampQueries: Bool
   let errorSink: DeviceErrorSink
 
-  init(library: consuming WebGPULoadedLibrary) throws(SerenaGPUError) {
-    let box = library.libraryBox
-    let baseInfo = library.adapterInfo
-    guard let procs = WebGPUNativeProcs.load(from: box) else {
-      throw .hardwareUnavailable("Missing required wgpu-native C ABI symbols in \(box.path)")
-    }
-    self.libraryBox = box
+  init(provider procs: WebGPUProvider) throws(SerenaGPUError) {
     self.procs = procs
     self.errorSink = DeviceErrorSink()
 
     if let setLog = procs.setLogLevel {
-      withExtendedLifetime(box) { setLog(WGPULogLevel_Error) }
+      withExtendedLifetime(procs) { setLog(WGPULogLevel_Error) }
     }
-    let handles = try Self.bootstrapHandles(box: box, procs: procs, errorSink: errorSink)
+    let handles = try Self.bootstrapHandles(procs: procs, errorSink: errorSink)
     self.instance = handles.instance
     self.adapter = handles.adapter
     self.device = handles.device
     self.queue = handles.queue
 
     let queriedAdapter = Self.queryAdapterInfo(
-      box: box, procs: procs, adapter: handles.adapter, fallback: baseInfo.name
+      procs: procs, adapter: handles.adapter,
+      fallback: procs.kind == .dawn ? "Google Dawn" : "wgpu-native"
     )
     let maxDim = Self.queryMaxTextureDimension2D(
-      box: box, procs: procs, device: handles.device, adapter: handles.adapter
+      procs: procs, device: handles.device, adapter: handles.adapter
     )
     let timestampQueries = Self.querySupportsTimestampQueries(
-      box: box, procs: procs, adapter: handles.adapter
+      procs: procs, adapter: handles.adapter
     )
     self.isD3D12Backend = queriedAdapter.isD3D12
     self.maxTextureDimension2D = maxDim
-    self.supportsDualSourceBlending = withExtendedLifetime(box) {
+    self.supportsDualSourceBlending = withExtendedLifetime(procs) {
       unsafe procs.deviceHasFeature(handles.device.opaque, WGPUFeatureName_DualSourceBlending) != 0
     }
     self.supportsTimestampQueries = timestampQueries
     self.adapterInfo = WebGPUAdapterInfo(
-      backendKind: baseInfo.backendKind,
+      backendKind: procs.kind,
       name: queriedAdapter.name,
-      libraryPath: baseInfo.libraryPath,
+      libraryPath: procs.path,
       supportsDualSourceBlending: self.supportsDualSourceBlending,
       supportsUnifiedMemoryDirectWrite: WebGPUDynamicLoader.isUnifiedMemoryHost,
       maxTextureDimension2D: maxDim,
@@ -128,7 +122,7 @@ internal final class WebGPUContext: Sendable {
   }
 
   deinit {
-    withExtendedLifetime(libraryBox) {
+    withExtendedLifetime(procs) {
       withExtendedLifetime(errorSink) {
         _ = unsafe procs.devicePoll(device.opaque, wgpuTrue, nil)
         unsafe procs.queueRelease(queue.opaque)
@@ -141,7 +135,7 @@ internal final class WebGPUContext: Sendable {
 
   /// Pushes a WebGPU validation error scope onto the active device.
   func pushValidationScope() {
-    withExtendedLifetime(libraryBox) {
+    withExtendedLifetime(procs) {
       unsafe procs.devicePushErrorScope(device.opaque, WGPUErrorFilter_Validation)
     }
   }
@@ -149,7 +143,7 @@ internal final class WebGPUContext: Sendable {
   /// Pops the current validation error scope and polls the device until complete.
   func popValidationScope() -> String? {
     let state = CallbackMutexBox(ErrorScopePayload())
-    withExtendedLifetime(libraryBox) {
+    withExtendedLifetime(procs) {
       let rawBox = unsafe Unmanaged.passRetained(state).toOpaque()
       let callbackInfo = unsafe WGPUPopErrorScopeCallbackInfo(
         nextInChain: nil,
@@ -170,7 +164,7 @@ internal final class WebGPUContext: Sendable {
         userdata2: nil
       )
       _ = unsafe procs.devicePopErrorScope(device.opaque, callbackInfo)
-      Self.pollUntilDone(box: libraryBox, procs: procs, instance: instance, device: device) {
+      Self.pollUntilDone(procs: procs, instance: instance, device: device) {
         state.snapshot().done
       }
     }
@@ -188,11 +182,9 @@ internal final class WebGPUContext: Sendable {
   /// Polls the device queue (blocking when `wait == true`).
   @discardableResult
   func poll(wait: Bool) -> Bool {
-    withExtendedLifetime(libraryBox) {
+    withExtendedLifetime(procs) {
       let idle = unsafe procs.devicePoll(device.opaque, wait ? wgpuTrue : wgpuFalse, nil)
-      if let processEvents = unsafe procs.instanceProcessEvents {
-        unsafe processEvents(instance.opaque)
-      }
+      unsafe procs.instanceProcessEvents(instance.opaque)
       return idle != 0
     }
   }
@@ -203,7 +195,7 @@ internal final class WebGPUContext: Sendable {
     wgsl: String
   ) throws(SerenaGPUError) -> ShaderModuleHandle {
     pushValidationScope()
-    let module: ShaderModuleHandle? = withExtendedLifetime(libraryBox) {
+    let module: ShaderModuleHandle? = withExtendedLifetime(procs) {
       unsafe WGPUStringBridge.withStringView(wgsl) { codeView in
         unsafe WGPUStringBridge.withStringView(label) { labelView in
           var source = unsafe WGPUShaderSourceWGSL(
@@ -225,7 +217,7 @@ internal final class WebGPUContext: Sendable {
     let validationErr = popValidationScope()
     if let validationErr {
       if let module {
-        withExtendedLifetime(libraryBox) { unsafe procs.shaderModuleRelease(module.opaque) }
+        withExtendedLifetime(procs) { unsafe procs.shaderModuleRelease(module.opaque) }
       }
       throw .shaderCompilationFailed(shader: label, message: validationErr)
     }
@@ -240,7 +232,7 @@ internal final class WebGPUContext: Sendable {
   func readMappedBuffer(_ buffer: BufferHandle, size: Int) throws(SerenaGPUError) -> [UInt8] {
     guard size > 0 else { return [] }
     let state = CallbackMutexBox(BufferMapPayload())
-    withExtendedLifetime(libraryBox) {
+    withExtendedLifetime(procs) {
       let rawBox = unsafe Unmanaged.passRetained(state).toOpaque()
       let callbackInfo = unsafe WGPUBufferMapCallbackInfo(
         nextInChain: nil,
@@ -260,7 +252,7 @@ internal final class WebGPUContext: Sendable {
         userdata2: nil
       )
       _ = unsafe procs.bufferMapAsync(buffer.opaque, WGPUMapMode_Read, 0, size, callbackInfo)
-      Self.pollUntilDone(box: libraryBox, procs: procs, instance: instance, device: device) {
+      Self.pollUntilDone(procs: procs, instance: instance, device: device) {
         state.snapshot().done
       }
     }
@@ -271,7 +263,7 @@ internal final class WebGPUContext: Sendable {
     guard snap.status == WGPUMapAsyncStatus_Success else {
       throw .deviceError("wgpuBufferMapAsync failed (\(snap.status.rawValue)): \(snap.message)")
     }
-    let bytes: [UInt8] = withExtendedLifetime(libraryBox) {
+    let bytes: [UInt8] = withExtendedLifetime(procs) {
       defer { unsafe procs.bufferUnmap(buffer.opaque) }
       guard let mapped = unsafe procs.bufferGetConstMappedRange(buffer.opaque, 0, size) else {
         return []
@@ -328,8 +320,7 @@ internal final class WebGPUContext: Sendable {
   }
 
   internal static func pollUntilDone(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+    procs: WebGPUProvider,
     instance: InstanceHandle,
     device: DeviceHandle?,
     isDone: () -> Bool
@@ -337,13 +328,11 @@ internal final class WebGPUContext: Sendable {
     _ = pollUntilDone(
       maxIterations: maxPollIterations,
       poll: {
-        withExtendedLifetime(box) {
+        withExtendedLifetime(procs) {
           if let device {
             _ = unsafe procs.devicePoll(device.opaque, wgpuTrue, nil)
           }
-          if let processEvents = unsafe procs.instanceProcessEvents {
-            unsafe processEvents(instance.opaque)
-          }
+          unsafe procs.instanceProcessEvents(instance.opaque)
         }
       },
       sleep: sleepNanoseconds,

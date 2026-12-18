@@ -88,7 +88,6 @@
     "family WebGPUBackend" : 2,
     "family WebGPUDriverContext" : 2,
     "family WebGPUDriverPipelines" : 3,
-    "family WebGPUDriverProcs" : 2,
     "family WebGPURenderer" : 6,
     "family WebGPURendererAtlases" : 2
   },
@@ -307,9 +306,6 @@
   },
   "Sources/SerenaWebView" : {
     "family WebView" : 2
-  },
-  "Tests/SerenaGPUTests/SerenaGPUBundledTests.swift" : {
-    "type SerenaGPUBundledTests" : 354
   },
   "Tests/SerenaHostTests/Handoff/OpenURLAndHandoffTests.swift" : {
     "type OpenURLAndHandoffTests" : 515,

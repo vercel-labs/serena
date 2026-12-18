@@ -28,40 +28,26 @@ struct SerenaGPUBundledTests {
   @Test("Bundled static WebGPU availability matches BundledWGPU trait")
   func bundledStaticAvailabilityMatchesTrait() {
     #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
-      #expect(WebGPULibraryBox.isBundledStaticAvailable == true)
-      #expect(WebGPUDynamicLoader.isBundledStaticAvailable == true)
+      #expect(WebGPUDynamicLoader.isBundledStaticAvailable)
     #else
-      #expect(WebGPULibraryBox.isBundledStaticAvailable == false)
-      #expect(WebGPUDynamicLoader.isBundledStaticAvailable == false)
-      let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
-      #expect(unsafe box.loadSymbol("wgpuCreateInstance") == nil)
-      #expect(WebGPUNativeProcs.load(from: box) == nil)
+      #expect(!WebGPUDynamicLoader.isBundledStaticAvailable)
     #endif
   }
 
   @Test(
-    "Bundled static WebGPU resolves all C ABI procs",
-    .enabled(if: SerenaGPUBundledTests.isBundledStaticAvailable)
+    "Bundled WebGPU shares the complete typed provider across resolutions",
+    .enabled(
+      if: SerenaGPUBundledTests.isBundledStaticAvailable
+        && SerenaGPUBundledTests.hasNoWebGPUEnvOverride)
   )
-  func bundledStaticProcResolution() {
-    #expect(WebGPULibraryBox.bundledLibrarySentinel == "<bundled:wgpu-native>")
-    #expect(WebGPUDynamicLoader.bundledLibrarySentinel == "<bundled:wgpu-native>")
-
-    let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
-    #expect(box.path == "<bundled:wgpu-native>")
-    #expect(WebGPUNativeProcs.load(from: box) != nil)
-    #expect(unsafe box.loadSymbol("wgpuCreateInstance") != nil)
-    #expect(unsafe box.loadSymbol("wgpuDoesNotExist_SerenaTest") == nil)
-    #expect(unsafe box.loadSymbol("") == nil)
-    #expect(unsafe box.loadSymbol("wgpu\0CreateInstance") == nil)
-
-    if Self.hasNoWebGPUEnvOverride {
-      let probe = WebGPUDynamicLoader.probe()
-      #expect(probe.adapterInfo.backendKind == .wgpuNative)
-      #expect(probe.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-      #expect(probe.procTable?.isComplete == true)
-      #expect(probe.probedCandidates == ["<bundled:wgpu-native>"])
-    }
+  func bundledStaticProcResolution() throws {
+    let first = WebGPUDynamicLoader.resolve()
+    let provider = try #require(first.provider)
+    #expect(provider.kind == .wgpuNative)
+    #expect(provider.path == "<bundled:wgpu-native>")
+    #expect(provider.textureImport != nil)
+    #expect(first.probedCandidates == [provider.path])
+    #expect(WebGPUDynamicLoader.resolve().provider === provider)
   }
 
   @Test(
@@ -72,18 +58,17 @@ struct SerenaGPUBundledTests {
     )
   )
   func bundledStaticHardwareRenderAndNagaValidation() throws {
-    guard let loaded = WebGPUDynamicLoader.open() else {
+    guard let loaded = WebGPUDynamicLoader.resolve().provider else {
       Issue.record("Expected bundled static WebGPU library to open")
       return
     }
     if Self.hasNoWebGPUEnvOverride {
-      #expect(loaded.adapterInfo.backendKind == .wgpuNative)
-      #expect(loaded.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-      #expect(loaded.procTable.isComplete)
+      #expect(loaded.kind == .wgpuNative)
+      #expect(loaded.path == "<bundled:wgpu-native>")
     }
 
     // Verify direct WebGPUContext bootstrap on the statically linked library.
-    let ctx = try WebGPUContext(library: loaded)
+    let ctx = try WebGPUContext(provider: loaded)
     #expect(ctx.adapterInfo.backendKind == .wgpuNative)
     #expect(ctx.maxTextureDimension2D >= 2_048)
     ctx.pushValidationScope()
@@ -182,36 +167,17 @@ struct SerenaGPUBundledTests {
     #expect(defaultDiff.maxChannelDelta <= 2)
   }
 
-  @Test("Disabled default candidates honestly return softwareReference even when bundled is active")
-  func disabledDefaultCandidatesReturnSoftwareReference() {
+  @Test("Disabling defaults restricts WebGPU selection to explicit search paths")
+  func disabledDefaultCandidates() {
     let missingPath = "/nonexistent/wgpu.dylib"
-    let probe = WebGPUDynamicLoader.probe(
-      searchPaths: [missingPath],
-      includeDefaultCandidates: false
-    )
-    #expect(probe.adapterInfo.backendKind == .softwareReference)
-    #expect(probe.adapterInfo.libraryPath == nil)
-    #expect(probe.procTable == nil)
-    #expect(probe.probedCandidates == [missingPath])
+    let result = WebGPUDynamicLoader.resolve(
+      searchPaths: [missingPath], includeDefaultCandidates: false)
+    #expect(result.provider == nil)
+    #expect(result.probedCandidates == [missingPath])
 
-    let opened = WebGPUDynamicLoader.open(
-      searchPaths: [missingPath],
-      includeDefaultCandidates: false
-    )
-    let openedIsNil = opened == nil
-    #expect(openedIsNil)
-
-    let emptyProbe = WebGPUDynamicLoader.probe(
-      searchPaths: [],
-      includeDefaultCandidates: false
-    )
-    #expect(emptyProbe.adapterInfo.backendKind == .softwareReference)
-    #expect(emptyProbe.adapterInfo.libraryPath == nil)
-    #expect(emptyProbe.procTable == nil)
-    #expect(emptyProbe.probedCandidates.isEmpty)
-    let emptyOpened = WebGPUDynamicLoader.open(searchPaths: [], includeDefaultCandidates: false)
-    let emptyOpenedIsNil = emptyOpened == nil
-    #expect(emptyOpenedIsNil)
+    let empty = WebGPUDynamicLoader.resolve(searchPaths: [], includeDefaultCandidates: false)
+    #expect(empty.provider == nil)
+    #expect(empty.probedCandidates.isEmpty)
   }
 
   @Test("Explicit library filenames do not expand as directories and NUL paths are rejected")
@@ -245,36 +211,29 @@ struct SerenaGPUBundledTests {
       "/nonexistent/custom/libwgpu_native.dylib",
       "/nonexistent/custom/libwgpu_native.so.0",
     ]
-    let fileProbe = WebGPUDynamicLoader.probe(
+    let fileProbe = WebGPUDynamicLoader.resolve(
       searchPaths: fileSearchPaths,
       includeDefaultCandidates: false
     )
-    #expect(fileProbe.adapterInfo.backendKind == .softwareReference)
+    #expect(fileProbe.provider == nil)
     #expect(fileProbe.probedCandidates == fileSearchPaths)
 
     // 3. Embedded NUL paths never truncate in dlopen and are safely rejected.
     let nulPath = "/nonexistent/wgpu\0.dylib"
-    let nulOpened = WebGPUDynamicLoader.open(
+    let nulProbe = WebGPUDynamicLoader.resolve(
       searchPaths: [nulPath],
       includeDefaultCandidates: false
     )
-    let nulOpenedIsNil = nulOpened == nil
-    #expect(nulOpenedIsNil)
-    let nulProbe = WebGPUDynamicLoader.probe(
-      searchPaths: [nulPath],
-      includeDefaultCandidates: false
-    )
-    #expect(nulProbe.adapterInfo.backendKind == .softwareReference)
+    #expect(nulProbe.provider == nil)
 
     // Even when prefixed by a real library on disk, an embedded NUL path must NOT load it.
     let localDynamic = ".serena-deps/webgpu/lib/\(WebGPUDynamicLoader.wgpuNativeLibraryName)"
     let poisonedPath = "\(localDynamic)\0.dylib"
-    let poisonedOpened = WebGPUDynamicLoader.open(
+    let poisonedOpened = WebGPUDynamicLoader.resolve(
       searchPaths: [poisonedPath],
       includeDefaultCandidates: false
     )
-    let poisonedIsNil = poisonedOpened == nil
-    #expect(poisonedIsNil)
+    #expect(poisonedOpened.provider == nil)
   }
 
   @Test(
@@ -286,29 +245,27 @@ struct SerenaGPUBundledTests {
   )
   func tierResolutionPrecedenceWithBundled() {
     let missingPath = "/nonexistent/tier1-override/libwgpu_native.dylib"
-    let fallbackProbe = WebGPUDynamicLoader.probe(
+    let fallbackProbe = WebGPUDynamicLoader.resolve(
       searchPaths: [missingPath],
       includeDefaultCandidates: true
     )
-    #expect(fallbackProbe.adapterInfo.backendKind == .wgpuNative)
-    #expect(fallbackProbe.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-    #expect(fallbackProbe.procTable?.isComplete == true)
+    #expect(fallbackProbe.provider?.kind == .wgpuNative)
+    #expect(fallbackProbe.provider?.path == "<bundled:wgpu-native>")
     #expect(fallbackProbe.probedCandidates == [missingPath, "<bundled:wgpu-native>"])
 
     // If a local dynamic library exists, explicit searchPaths (Tier 1) beat bundled (Tier 2).
     let localDynamic = ".serena-deps/webgpu/lib/\(WebGPUDynamicLoader.wgpuNativeLibraryName)"
-    let localOpened = WebGPUDynamicLoader.open(
+    let localOpened = WebGPUDynamicLoader.resolve(
       searchPaths: [localDynamic],
       includeDefaultCandidates: false
     )
-    if localOpened != nil {
-      let overrideProbe = WebGPUDynamicLoader.probe(
+    if localOpened.provider != nil {
+      let overrideProbe = WebGPUDynamicLoader.resolve(
         searchPaths: [localDynamic],
         includeDefaultCandidates: true
       )
-      #expect(overrideProbe.adapterInfo.backendKind == .wgpuNative)
-      #expect(overrideProbe.adapterInfo.libraryPath == localDynamic)
-      #expect(overrideProbe.procTable?.isComplete == true)
+      #expect(overrideProbe.provider?.kind == .wgpuNative)
+      #expect(overrideProbe.provider?.path == localDynamic)
       #expect(overrideProbe.probedCandidates == [localDynamic])
     }
   }
@@ -319,7 +276,7 @@ struct SerenaGPUBundledTests {
   )
   func tierResolutionPrecedenceWithoutBundled() {
     let missingPath = "/nonexistent/tier1-override/libwgpu_native.dylib"
-    let fallbackProbe = WebGPUDynamicLoader.probe(
+    let fallbackProbe = WebGPUDynamicLoader.resolve(
       searchPaths: [missingPath],
       includeDefaultCandidates: true
     )
@@ -329,30 +286,22 @@ struct SerenaGPUBundledTests {
   }
 
   @Test(
-    "Repeated WebGPUContext and WebGPULibraryBox init/deinit cycles never dlclose or double-free",
+    "Repeated context creation and teardown share one bundled provider",
     .enabled(
       if: SerenaGPUBundledTests.isBundledStaticAvailable
         && HardwareTestEnv.isHardwareAvailableOrRequired
     )
   )
   func repeatedBundledContextInitDeinitCycles() throws {
-    // Stress standalone bundled box lifecycle first to confirm deinit skips dlclose.
-    for _ in 0..<16 {
-      let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
-      #expect(unsafe box.loadSymbol("wgpuCreateInstance") != nil)
-      #expect(unsafe box.loadSymbol("wgpuInstanceRelease") != nil)
-    }
-
-    // Stress full WebGPUContext init/poll/deinit cycles on bundled static lib.
     for _ in 0..<6 {
-      guard let loaded = WebGPUDynamicLoader.open() else {
+      guard let loaded = WebGPUDynamicLoader.resolve().provider else {
         Issue.record("Expected bundled static WebGPU library in lifecycle cycle")
         return
       }
       if Self.hasNoWebGPUEnvOverride {
-        #expect(loaded.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+        #expect(loaded.path == "<bundled:wgpu-native>")
       }
-      let ctx = try WebGPUContext(library: loaded)
+      let ctx = try WebGPUContext(provider: loaded)
       ctx.pushValidationScope()
       ctx.poll(wait: true)
       #expect(ctx.popValidationScope() == nil)

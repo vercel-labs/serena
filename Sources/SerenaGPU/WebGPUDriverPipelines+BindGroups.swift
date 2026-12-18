@@ -39,13 +39,14 @@ extension WebGPUPipelineCache {
     )
   }
 
-  private func createBindGroup(
+  /// The driver borrows the inline entries only during creation. The group lives through submit.
+  private func createBindGroup<let Count: Int>(
     label: String,
     layout: BindGroupLayoutHandle,
-    entries: [WGPUBindGroupEntry]
+    entries: borrowing InlineArray<Count, WGPUBindGroupEntry>
   ) throws(SerenaGPUError) -> OwnedBindGroup {
-    let created: BindGroupHandle? = withExtendedLifetime(context.libraryBox) {
-      entries.withUnsafeBufferPointer { buf in
+    let created: BindGroupHandle? = unsafe entries.span.withUnsafeBufferPointer { buf in
+      withExtendedLifetime(context) {
         unsafe WGPUStringBridge.withStringView(label) { labelView in
           var desc = unsafe WGPUBindGroupDescriptor(
             nextInChain: nil,
@@ -75,20 +76,17 @@ extension WebGPUPipelineCache {
     imageView: TextureViewHandle,
     projectionSlice: UniformSlice
   ) throws(SerenaGPUError) -> OwnedBindGroup {
-    var entries = unsafe [
-      bufferBGEntry(binding: 0, slice: globalsSlice),
-      textureBGEntry(binding: 1, view: glyphView),
-      textureBGEntry(binding: 2, view: imageView),
-      bufferBGEntry(binding: 3, slice: projectionSlice),
-    ]
-    let layout: BindGroupLayoutHandle
+    let globals = unsafe bufferBGEntry(binding: 0, slice: globalsSlice)
+    let glyph = unsafe textureBGEntry(binding: 1, view: glyphView)
+    let image = unsafe textureBGEntry(binding: 2, view: imageView)
+    let projection = unsafe bufferBGEntry(binding: 3, slice: projectionSlice)
     if let outlineView {
-      layout = uberWindfoilBGL
-      unsafe entries.append(textureBGEntry(binding: 4, view: outlineView))
-    } else {
-      layout = uberClassicBGL
+      return try unsafe createBindGroup(
+        label: "serena.bg.uber", layout: uberWindfoilBGL,
+        entries: [globals, glyph, image, projection, textureBGEntry(binding: 4, view: outlineView)])
     }
-    return try unsafe createBindGroup(label: "serena.bg.uber", layout: layout, entries: entries)
+    return try unsafe createBindGroup(
+      label: "serena.bg.uber", layout: uberClassicBGL, entries: [globals, glyph, image, projection])
   }
 
   func makeBackdropBlurBindGroup(

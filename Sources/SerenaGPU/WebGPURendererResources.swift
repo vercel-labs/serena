@@ -23,7 +23,7 @@ internal final class OwnedGPUBuffer: GPUAllocation {
       throw .deviceError("Invalid WGPUBuffer size: \(size)")
     }
     let alignedSize = max(((size + 3) / 4) * 4, 16)
-    let created: BufferHandle? = withExtendedLifetime(context.libraryBox) {
+    let created: BufferHandle? = withExtendedLifetime(context) {
       unsafe WGPUStringBridge.withStringView(label) { labelView in
         var desc = unsafe WGPUBufferDescriptor(
           nextInChain: nil,
@@ -53,7 +53,7 @@ internal final class OwnedGPUBuffer: GPUAllocation {
   func write(offset: Int = 0, bytes: RawSpan) {
     let count = bytes.byteCount
     guard count > 0, offset >= 0, count <= size, offset <= size - count else { return }
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       bytes.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return }
         unsafe context.procs.queueWriteBuffer(
@@ -64,7 +64,7 @@ internal final class OwnedGPUBuffer: GPUAllocation {
 
   deinit {
     defer { owner.release(gpuBytes) }
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.bufferRelease(buffer.opaque)
     }
   }
@@ -121,7 +121,7 @@ internal final class OwnedGPUTexture: GPUTextureAllocation {
     case WGPUTextureFormat_RGBA32Uint: bpp = 16
     default: throw .deviceError("Unknown texture footprint for format \(format.rawValue)")
     }
-    let createdTex: TextureHandle? = withExtendedLifetime(context.libraryBox) {
+    let createdTex: TextureHandle? = withExtendedLifetime(context) {
       unsafe WGPUStringBridge.withStringView(label) { labelView in
         var desc = unsafe WGPUTextureDescriptor(
           nextInChain: nil,
@@ -145,14 +145,14 @@ internal final class OwnedGPUTexture: GPUTextureAllocation {
     guard let createdTex else {
       throw .deviceError("Failed to create WGPUTexture \(label) (\(width)x\(height))")
     }
-    let createdView: TextureViewHandle? = withExtendedLifetime(context.libraryBox) {
+    let createdView: TextureViewHandle? = withExtendedLifetime(context) {
       guard let raw = unsafe context.procs.textureCreateView(createdTex.opaque, nil) else {
         return nil
       }
       return unsafe TextureViewHandle(raw)
     }
     guard let createdView else {
-      withExtendedLifetime(context.libraryBox) {
+      withExtendedLifetime(context) {
         unsafe context.procs.textureRelease(createdTex.opaque)
       }
       throw .deviceError("Failed to create WGPUTextureView \(label)")
@@ -170,7 +170,7 @@ internal final class OwnedGPUTexture: GPUTextureAllocation {
 
   deinit {
     defer { owner.release(gpuBytes) }
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.textureViewRelease(view.opaque)
       unsafe context.procs.textureRelease(texture.opaque)
     }
@@ -189,7 +189,7 @@ internal final class OwnedBindGroup: Sendable {
   }
 
   deinit {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.bindGroupRelease(bindGroup.opaque)
     }
   }

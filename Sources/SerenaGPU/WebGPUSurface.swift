@@ -33,11 +33,11 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
   }
 
   deinit {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       if isConfigured {
-        unsafe context.procs.surfaceUnconfigure(surface.opaque)
+        unsafe context.procs.surface.unconfigure(surface.opaque)
       }
-      unsafe context.procs.surfaceRelease(surface.opaque)
+      unsafe context.procs.surface.release(surface.opaque)
     }
   }
 
@@ -61,7 +61,7 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
     try Self.validateDimensions(width: width, height: height, maxDim: context.maxTextureDimension2D)
     let chosen = chooseCapabilities(requestedPresentMode: presentMode, transparent: transparent)
     context.pushValidationScope()
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       var config = unsafe WGPUSurfaceConfiguration(
         nextInChain: nil,
         device: context.device.opaque,
@@ -74,7 +74,7 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
         alphaMode: chosen.alphaMode,
         presentMode: chosen.presentMode
       )
-      unsafe context.procs.surfaceConfigure(surface.opaque, &config)
+      unsafe context.procs.surface.configure(surface.opaque, &config)
     }
     if let err = context.popValidationScope() {
       throw .surfaceError("wgpuSurfaceConfigure validation failed: \(err)")
@@ -94,17 +94,17 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
 
   private func acquireSurfaceTexture() throws(SerenaGPUError) -> AcquiredSurfaceTexture {
     let (status, texHandle): (WGPUSurfaceGetCurrentTextureStatus, TextureHandle?) =
-      withExtendedLifetime(context.libraryBox) {
+      withExtendedLifetime(context) {
         var surfTex = unsafe WGPUSurfaceTexture(
           nextInChain: nil, texture: nil, status: WGPUSurfaceGetCurrentTextureStatus_Error
         )
-        unsafe context.procs.surfaceGetCurrentTexture(surface.opaque, &surfTex)
+        unsafe context.procs.surface.getCurrentTexture(surface.opaque, &surfTex)
         let handle = unsafe surfTex.texture.map { unsafe TextureHandle($0) }
         return (unsafe surfTex.status, handle)
       }
     func releaseIfPresent() {
       if let texHandle {
-        withExtendedLifetime(context.libraryBox) {
+        withExtendedLifetime(context) {
           unsafe context.procs.textureRelease(texHandle.opaque)
         }
       }
@@ -158,11 +158,11 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
         return .needsReconfigure
       }
       defer {
-        withExtendedLifetime(context.libraryBox) {
+        withExtendedLifetime(context) {
           unsafe context.procs.textureRelease(texture.opaque)
         }
       }
-      let view: TextureViewHandle? = withExtendedLifetime(context.libraryBox) {
+      let view: TextureViewHandle? = withExtendedLifetime(context) {
         guard let raw = unsafe context.procs.textureCreateView(texture.opaque, nil) else {
           return nil
         }
@@ -172,7 +172,7 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
         throw .surfaceError("Failed to create swapchain WGPUTextureView")
       }
       defer {
-        withExtendedLifetime(context.libraryBox) {
+        withExtendedLifetime(context) {
           unsafe context.procs.textureViewRelease(view.opaque)
         }
       }
@@ -186,8 +186,8 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
         variant: variant,
         pinnedEnabled: pinnedEnabled, effects: effects
       )
-      let presentStatus = withExtendedLifetime(context.libraryBox) {
-        unsafe context.procs.surfacePresent(surface.opaque)
+      let presentStatus = withExtendedLifetime(context) {
+        unsafe context.procs.surface.present(surface.opaque)
       }
       guard presentStatus == WGPUStatus_Success else {
         throw .surfaceError("wgpuSurfacePresent failed (\(presentStatus.rawValue))")
@@ -301,17 +301,17 @@ extension OwnedWebGPUSurface {
   ) -> (
     format: WGPUTextureFormat, alphaMode: WGPUCompositeAlphaMode, presentMode: WGPUPresentMode
   ) {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       var caps = unsafe WGPUSurfaceCapabilities()
       guard
-        unsafe context.procs.surfaceGetCapabilities(
+        unsafe context.procs.surface.getCapabilities(
           surface.opaque, context.adapter.opaque, &caps) == WGPUStatus_Success
       else {
         return (
           WGPUTextureFormat_BGRA8UnormSrgb, WGPUCompositeAlphaMode_Auto, WGPUPresentMode_Fifo
         )
       }
-      defer { unsafe context.procs.surfaceCapabilitiesFreeMembers(caps) }
+      defer { unsafe context.procs.surface.freeCapabilities(caps) }
       let formats: [WGPUTextureFormat]
       if let fmtPtr = unsafe caps.formats, unsafe caps.formatCount > 0 {
         formats = unsafe Array(UnsafeBufferPointer(start: fmtPtr, count: caps.formatCount))
@@ -355,7 +355,7 @@ extension OwnedWebGPUSurface {
     context: WebGPUContext,
     descriptor: NativeSurfaceDescriptor
   ) -> SurfaceHandle? {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe WGPUStringBridge.withStringView("serena.surface") { labelView in
         switch descriptor {
         case .metalLayer(let layer):
@@ -434,7 +434,7 @@ extension OwnedWebGPUSurface {
       let chainPtr = unsafe UnsafeMutableRawPointer(srcPtr).assumingMemoryBound(
         to: WGPUChainedStruct.self)
       var desc = unsafe WGPUSurfaceDescriptor(nextInChain: chainPtr, label: labelView)
-      guard let raw = unsafe context.procs.instanceCreateSurface(context.instance.opaque, &desc)
+      guard let raw = unsafe context.procs.surface.create(context.instance.opaque, &desc)
       else { return nil }
       return unsafe SurfaceHandle(raw)
     }

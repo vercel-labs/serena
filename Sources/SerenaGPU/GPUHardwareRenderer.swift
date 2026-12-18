@@ -185,10 +185,14 @@ internal enum GPURenderer {
   private static func initializeWebGPU(
     searchPaths: [String]
   ) throws(SerenaGPUError) -> Self {
-    guard let loaded = WebGPUDynamicLoader.open(searchPaths: searchPaths) else {
-      throw .hardwareUnavailable("No compatible libwgpu_native shared library found")
+    let resolution = WebGPUDynamicLoader.resolve(searchPaths: searchPaths)
+    guard let provider = resolution.provider else {
+      if let missing = resolution.firstMissingSymbol {
+        throw .hardwareUnavailable("Missing \(missing.symbol) in \(missing.library)")
+      }
+      throw .hardwareUnavailable("No compatible WebGPU provider found")
     }
-    let ctx = try WebGPUContext(library: loaded)
+    let ctx = try WebGPUContext(provider: provider)
     return .webGPU(try WebGPURenderer(context: ctx))
   }
 

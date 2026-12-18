@@ -119,7 +119,7 @@ extension WebGPURenderer {
       pass: pass, rect: PixelRect(x0: 0, y0: 0, x1: width, y1: height),
       targetWidth: width, targetHeight: height
     )
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, pipeline.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(pass.opaque, 0, bindGroup.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
@@ -225,7 +225,7 @@ extension WebGPURenderer {
     setPassScissor(
       pass: pass, rect: scissor, targetWidth: target.width, targetHeight: target.height)
     let instBufSize = UInt64(frame.instanceBuffer.size)
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, compPipe.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(
         pass.opaque, 0, group0.bindGroup.opaque, 0, nil)
@@ -278,7 +278,7 @@ extension WebGPURenderer {
     width: Int,
     height: Int
   ) {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       var srcInfo = unsafe WGPUTexelCopyTextureInfo(
         texture: src.opaque,
         mipLevel: 0,

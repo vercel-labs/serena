@@ -273,12 +273,9 @@ struct SerenaGPUBackendParityTests {
   }
 
   @Test(
-    "WebGPUDynamicLoader probes cleanly and SerenaGPUBackend achieves 0-drift SerenaRef parity"
+    "SerenaGPUBackend achieves 0-drift SerenaRef parity"
   )
   func backendEndToEndSubmissionAndZeroDriftParity() throws {
-    let probe = WebGPUDynamicLoader.probe(searchPaths: ["/nonexistent/serena-webgpu-probe"])
-    #expect(!probe.probedCandidates.isEmpty)
-
     let clear = SIMD4<Float>(0.05, 0.07, 0.10, 1.0)
     let globals = GlobalsUniform(viewport: SIMD2(160, 120))
     let gpu = SerenaGPUBackend(

@@ -50,12 +50,11 @@ public final class ExternalWebGPUDeviceHandle: Sendable {
       throw .incompatibleTexture
     }
     let handle = unsafe TextureHandle(raw)
-    guard let usage = compatibleUsage(handle),
-      let retain: WGPUProcTextureAddRef = unsafe WebGPUNativeProcs.loadSym(
-        context.libraryBox, "wgpuTextureAddRef"),
+    guard let queries = context.procs.textureImport,
+      let usage = compatibleUsage(handle, queries: queries),
       let view = unsafe context.procs.textureCreateView(raw, nil)
     else { throw .incompatibleTexture }
-    unsafe retain(raw)
+    unsafe queries.addRef(raw)
     let texture = OwnedGPUTexture(
       context: context, owner: owner, external: handle, view: unsafe TextureViewHandle(view),
       descriptor: descriptor)
@@ -63,31 +62,16 @@ public final class ExternalWebGPUDeviceHandle: Sendable {
       texture, descriptor: descriptor, writable: usage & WGPUTextureUsage_CopyDst != 0)
   }
 
-  private func compatibleUsage(_ texture: TextureHandle) -> WGPUTextureUsage? {
-    let box = context.libraryBox
+  private func compatibleUsage(
+    _ texture: TextureHandle, queries: WebGPUProvider.TextureImport
+  ) -> WGPUTextureUsage? {
+    let flags = unsafe queries.usage(texture.opaque)
     guard
-      let width: WGPUProcTextureGetWidth = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetWidth"),
-      let height: WGPUProcTextureGetHeight = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetHeight"),
-      let format: WGPUProcTextureGetFormat = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetFormat"),
-      let dimension: WGPUProcTextureGetDimension = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetDimension"),
-      let layers: WGPUProcTextureGetDepthOrArrayLayers = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetDepthOrArrayLayers"),
-      let samples: WGPUProcTextureGetSampleCount = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetSampleCount"),
-      let usage: WGPUProcTextureGetUsage = unsafe WebGPUNativeProcs.loadSym(
-        box, "wgpuTextureGetUsage")
-    else { return nil }
-    let flags = unsafe usage(texture.opaque)
-    guard
-      unsafe width(texture.opaque) == descriptor.width
-        && height(texture.opaque) == descriptor.height
-        && format(texture.opaque) == descriptor.pixelFormat.webGPU
-        && dimension(texture.opaque) == WGPUTextureDimension_2D
-        && layers(texture.opaque) == 1 && samples(texture.opaque) == 1
+      unsafe queries.width(texture.opaque) == descriptor.width
+        && queries.height(texture.opaque) == descriptor.height
+        && queries.format(texture.opaque) == descriptor.pixelFormat.webGPU
+        && queries.dimension(texture.opaque) == WGPUTextureDimension_2D
+        && queries.layers(texture.opaque) == 1 && queries.samples(texture.opaque) == 1
         && flags & WGPUTextureUsage_TextureBinding != 0
     else { return nil }
     return flags

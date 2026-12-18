@@ -233,7 +233,7 @@ extension WebGPURenderer {
     )
     ephemeralBindGroups.append(bg)
     let instBufSize = UInt64(frame.instanceBuffer.size)
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetBindGroup(
         pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderSetVertexBuffer(
@@ -282,7 +282,7 @@ extension WebGPURenderer {
     let pipe = try pipelines.uberPipeline(
       variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil)
     let instBufSize = UInt64(frame.instanceBuffer.size)
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetBindGroup(
         pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderSetVertexBuffer(
@@ -306,7 +306,7 @@ extension WebGPURenderer {
     range: Range<Int>
   ) {
     guard !range.isEmpty else { return }
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, pipeline.opaque)
       unsafe context.procs.renderPassEncoderDraw(
         pass.opaque, 4, UInt32(range.count), 0, UInt32(range.lowerBound))

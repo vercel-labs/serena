@@ -70,7 +70,18 @@ and `CSerenaWGPUBridge`. On macOS, set `SERENA_BUNDLED_WGPU=1` when building so 
 fetches the WebGPU archive, then link it by enabling `BundledWGPU` in that build.
 See <doc:PackagingAndDistribution> for the build commands.
 
-`SerenaGPU` validates and executes the full WGSL shader suite, manages shader specialization, plans isolated `RGBA16Float` layer passes and scissor damage, uploads through staging rings, presents swapchain frames via `WebGPUSurface`, and samples hardware GPU timing via WebGPU `TimestampQuery` when supported by the adapter.
+Serena checks `SERENA_WEBGPU_LIB`, explicit search paths and the bundled provider in order.
+It then looks in `.serena-deps/webgpu/lib` in the working directory and up to four
+parent directories before trying platform library names.
+It selects the first library exporting the complete required procedure table, including
+`wgpuDevicePoll` and `wgpuInstanceProcessEvents`. The table owns its library through
+native resource teardown. Importing an external texture also requires all metadata
+queries and the texture retain operation. Ordinary rendering can run without this group.
+
+`SerenaGPU` validates WGSL shaders, manages shader specialization, plans isolated
+`RGBA16Float` layer passes and scissor damage, uploads through staging rings and presents
+swapchain frames via `WebGPUSurface`. The adapter reports `TimestampQuery` support.
+WebGPU render passes currently omit timestamp writes.
 
 For headless Vulkan tests on Debian or Ubuntu, install `libvulkan1` and `mesa-vulkan-drivers`
 to provide the loader and Mesa Lavapipe software driver.

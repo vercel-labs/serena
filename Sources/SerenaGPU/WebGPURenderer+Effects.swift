@@ -119,7 +119,7 @@ extension WebGPURenderer {
       effectSlice: effectSlice, auxiliary0: auxiliary(0), auxiliary1: auxiliary(1)
     )
     ephemeralBindGroups.append(bg)
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, pipe.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(
         pass.opaque, 0, bg.bindGroup.opaque, 0, nil)

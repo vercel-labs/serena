@@ -14,7 +14,7 @@ extension WebGPUPipelineCache {
   ) throws(SerenaGPUError) -> RenderPipelineHandle {
     context.pushValidationScope()
     let blend = Self.makeBlendState(for: blendMode)
-    let created: RenderPipelineHandle? = withExtendedLifetime(context.libraryBox) {
+    let created: RenderPipelineHandle? = withExtendedLifetime(context) {
       attributes.withUnsafeBufferPointer { attrBuf in
         var vbl = unsafe WGPUVertexBufferLayout(
           nextInChain: nil,
@@ -42,7 +42,7 @@ extension WebGPUPipelineCache {
     }
     if let err = context.popValidationScope() {
       if let created {
-        withExtendedLifetime(context.libraryBox) {
+        withExtendedLifetime(context) {
           unsafe context.procs.renderPipelineRelease(created.opaque)
         }
       }
@@ -65,7 +65,7 @@ extension WebGPUPipelineCache {
   ) throws(SerenaGPUError) -> RenderPipelineHandle {
     context.pushValidationScope()
     let blend = Self.makeBlendState(for: blendMode)
-    let created: RenderPipelineHandle? = withExtendedLifetime(context.libraryBox) {
+    let created: RenderPipelineHandle? = withExtendedLifetime(context) {
       unsafe Self.createPipelineRaw(
         context: context,
         label: label,
@@ -82,7 +82,7 @@ extension WebGPUPipelineCache {
     }
     if let err = context.popValidationScope() {
       if let created {
-        withExtendedLifetime(context.libraryBox) {
+        withExtendedLifetime(context) {
           unsafe context.procs.renderPipelineRelease(created.opaque)
         }
       }
@@ -366,7 +366,7 @@ extension WebGPUPipelineCache {
     label: String,
     entries: [WGPUBindGroupLayoutEntry]
   ) throws(SerenaGPUError) -> BindGroupLayoutHandle {
-    let created: BindGroupLayoutHandle? = withExtendedLifetime(context.libraryBox) {
+    let created: BindGroupLayoutHandle? = withExtendedLifetime(context) {
       entries.withUnsafeBufferPointer { buf in
         unsafe WGPUStringBridge.withStringView(label) { labelView in
           var desc = unsafe WGPUBindGroupLayoutDescriptor(
@@ -479,7 +479,7 @@ extension WebGPUPipelineCache {
     label: String,
     layouts: [BindGroupLayoutHandle]
   ) throws(SerenaGPUError) -> PipelineLayoutHandle {
-    let created: PipelineLayoutHandle? = withExtendedLifetime(context.libraryBox) {
+    let created: PipelineLayoutHandle? = withExtendedLifetime(context) {
       let opts: [WGPUBindGroupLayout?] = unsafe layouts.map { unsafe Optional($0.opaque) }
       return opts.withUnsafeBufferPointer { buf in
         unsafe WGPUStringBridge.withStringView(label) { labelView in
@@ -508,7 +508,7 @@ extension WebGPUPipelineCache {
   static func createLinearSampler(
     context: WebGPUContext
   ) throws(SerenaGPUError) -> SamplerHandle {
-    let created: SamplerHandle? = withExtendedLifetime(context.libraryBox) {
+    let created: SamplerHandle? = withExtendedLifetime(context) {
       unsafe WGPUStringBridge.withStringView("serena.sampler.linear") { labelView in
         var desc = unsafe WGPUSamplerDescriptor(
           nextInChain: nil,

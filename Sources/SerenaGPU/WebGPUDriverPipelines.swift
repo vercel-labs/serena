@@ -144,7 +144,7 @@ internal final class WebGPUPipelineCache {
     pls: [PipelineLayoutHandle]
   ) {
     let procs = context.procs
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       for pl in pls.reversed() { unsafe procs.pipelineLayoutRelease(pl.opaque) }
       for bgl in bgls.reversed() { unsafe procs.bindGroupLayoutRelease(bgl.opaque) }
       if let s = sampler { unsafe procs.samplerRelease(s.opaque) }
@@ -153,7 +153,7 @@ internal final class WebGPUPipelineCache {
 
   deinit {
     let procs = context.procs
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       for pipeline in uberPipelines.values {
         unsafe procs.renderPipelineRelease(pipeline.opaque)
       }

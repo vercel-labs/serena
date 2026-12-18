@@ -363,7 +363,7 @@ extension WebGPUResourcePool {
       format: WGPUTextureFormat_RGBA32Uint,
       usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
     )
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       padded.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return }
         var dst = unsafe WGPUTexelCopyTextureInfo(
@@ -485,7 +485,7 @@ extension WebGPUResourcePool {
     bytesPerRow: Int,
     bytes: [UInt8]
   ) {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       bytes.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return }
         var dst = unsafe WGPUTexelCopyTextureInfo(

@@ -1,5 +1,5 @@
 internal import SerenaCore
-package import SerenaRender
+internal import SerenaRender
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -17,141 +17,46 @@ package import SerenaRender
   internal import CSerenaWGPUBridge
 #endif
 
-/// Resolved `webgpu.h` C ABI function presence snapshot from a dynamically loaded library.
-package struct WebGPUProcTable: BitwiseCopyable, Sendable, Equatable {
-  package let hasCreateInstance: Bool
-  package let hasInstanceRelease: Bool
-  package let hasCreateShaderModule: Bool
-  package let hasCreateRenderPipeline: Bool
-  package let hasCreateBuffer: Bool
-  package let hasQueueSubmit: Bool
+extension DynamicLibrary: WebGPUSymbolSource {}
 
-  package var isComplete: Bool {
-    hasCreateInstance && hasInstanceRelease && hasCreateShaderModule
-      && hasCreateRenderPipeline && hasCreateBuffer && hasQueueSubmit
-  }
+#if canImport(CSerenaWGPUBridge)
+  @safe
+  internal struct BundledWebGPUSymbols: WebGPUSymbolSource {
+    let path = WebGPUDynamicLoader.bundledLibrarySentinel
 
-  package init(
-    hasCreateInstance: Bool,
-    hasInstanceRelease: Bool,
-    hasCreateShaderModule: Bool,
-    hasCreateRenderPipeline: Bool,
-    hasCreateBuffer: Bool,
-    hasQueueSubmit: Bool
-  ) {
-    self.hasCreateInstance = hasCreateInstance
-    self.hasInstanceRelease = hasInstanceRelease
-    self.hasCreateShaderModule = hasCreateShaderModule
-    self.hasCreateRenderPipeline = hasCreateRenderPipeline
-    self.hasCreateBuffer = hasCreateBuffer
-    self.hasQueueSubmit = hasQueueSubmit
-  }
-}
-
-/// Result of probing the host for a dynamically loadable `webgpu.h` shared library.
-package struct WebGPUProbeResult: Sendable, Equatable {
-  package let adapterInfo: WebGPUAdapterInfo
-  package let procTable: WebGPUProcTable?
-  package let probedCandidates: [String]
-
-  package init(
-    adapterInfo: WebGPUAdapterInfo,
-    procTable: WebGPUProcTable?,
-    probedCandidates: [String]
-  ) {
-    self.adapterInfo = adapterInfo
-    self.procTable = procTable
-    self.probedCandidates = probedCandidates
-  }
-}
-
-/// `@safe` ref-counted leaf owning either a `SerenaCore.DynamicLibrary` handle or a statically
-/// linked bundled `wgpu-native` symbol provider.
-///
-/// `WebGPUContext` retains this box and releases every WGPU object inside
-/// `withExtendedLifetime(libraryBox)` before ARC invokes `deinit`.
-@safe
-internal final class WebGPULibraryBox: Sendable {
-  static let bundledLibrarySentinel = "<bundled:wgpu-native>"
-
-  let path: String
-  private let isBundledStatic: Bool
-  private let library: DynamicLibrary?
-
-  static var isBundledStaticAvailable: Bool {
-    #if canImport(CSerenaWGPUBridge)
-      return "wgpuCreateInstance".withCString { cName in
-        unsafe serena_wgpu_bundled_symbol(cName) != nil
+    @unsafe
+    func symbolPointer(named name: String) -> UnsafeMutableRawPointer? {
+      guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+      return name.withCString { cName in
+        guard let ptr = unsafe serena_wgpu_bundled_symbol(cName) else { return nil }
+        return unsafe UnsafeMutableRawPointer(mutating: ptr)
       }
-    #else
-      return false
-    #endif
-  }
-
-  init(bundledPath: String) {
-    self.path = bundledPath
-    self.isBundledStatic = true
-    self.library = nil
-  }
-
-  private init(library: DynamicLibrary) {
-    self.path = library.path
-    self.isBundledStatic = false
-    self.library = library
-  }
-
-  static func openDynamic(_ path: String) -> WebGPULibraryBox? {
-    guard let lib = DynamicLibrary(path: path) else { return nil }
-    return WebGPULibraryBox(library: lib)
-  }
-
-  @unsafe
-  func loadSymbol(_ name: String) -> UnsafeMutableRawPointer? {
-    guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
-    if isBundledStatic {
-      #if canImport(CSerenaWGPUBridge)
-        return name.withCString { cName in
-          guard let ptr = unsafe serena_wgpu_bundled_symbol(cName) else { return nil }
-          return unsafe UnsafeMutableRawPointer(mutating: ptr)
-        }
-      #else
-        return nil
-      #endif
     }
-    return unsafe library?.symbolPointer(named: name)
   }
+#endif
+
+/// Selection validates the provider's entry points. Adapter availability and feature limits
+/// come from device initialization and never from a filename.
+internal struct WebGPUResolution {
+  let provider: WebGPUProvider?
+  let probedCandidates: [String]
+  let firstMissingSymbol: WebGPUMissingSymbol?
 }
 
-/// Owns a resolved `webgpu.h` library provider (bundled static or dynamic handle).
-@safe
-package struct WebGPULoadedLibrary: ~Copyable {
-  package let adapterInfo: WebGPUAdapterInfo
-  package let procTable: WebGPUProcTable
-  internal let libraryBox: WebGPULibraryBox
-}
-
-/// `@safe` WebGPU C ABI loader supporting statically bundled `wgpu-native` and dynamic
-/// `dlopen`/`LoadLibraryW` discovery for `libwgpu_native` and `libwebgpu_dawn`.
-///
-/// Resolution order (when `includeDefaultCandidates == true`):
-/// 1. Explicit `SERENA_WEBGPU_LIB` env override or caller-supplied `searchPaths`,
-/// 2. Statically linked bundled `wgpu-native` (`<bundled:wgpu-native>` via `CSerenaWGPUBridge`),
-/// 3. Workspace `.serena-deps/webgpu/lib/` (cwd and up to 4 parents) and standard system paths,
-/// 4. Safe fallback (`nil` / `.softwareReference`).
-///
-/// When `includeDefaultCandidates == false`, only explicit `searchPaths` are probed.
-@safe
 package enum WebGPUDynamicLoader {
-  /// Sentinel `libraryPath` reported when resolving the statically linked bundled `wgpu-native`.
-  package static let bundledLibrarySentinel = WebGPULibraryBox.bundledLibrarySentinel
+  package static let bundledLibrarySentinel = "<bundled:wgpu-native>"
 
-  /// `true` when `CSerenaWGPUBridge` statically links `wgpu-native` into the current binary.
-  package static var isBundledStaticAvailable: Bool {
-    WebGPULibraryBox.isBundledStaticAvailable
-  }
+  #if canImport(CSerenaWGPUBridge)
+    private static let bundled = try? WebGPUProvider(
+      source: BundledWebGPUSymbols(), kind: .wgpuNative)
+  #else
+    private static let bundled: WebGPUProvider? = nil
+  #endif
+
+  package static var isBundledStaticAvailable: Bool { bundled != nil }
 
   /// Default shared library candidates in priority order.
-  package static var defaultCandidates: [(kind: WebGPUBackendKind, libraryName: String)] {
+  internal static var defaultCandidates: [(kind: WebGPUBackendKind, libraryName: String)] {
     #if os(macOS)
       return [
         (.wgpuNative, "libwgpu_native.dylib"),
@@ -173,7 +78,7 @@ package enum WebGPUDynamicLoader {
   }
 
   /// Platform filename for `libwgpu_native`.
-  package static var wgpuNativeLibraryName: String {
+  internal static var wgpuNativeLibraryName: String {
     #if os(macOS)
       return "libwgpu_native.dylib"
     #elseif os(Linux) || os(Android)
@@ -185,41 +90,49 @@ package enum WebGPUDynamicLoader {
     #endif
   }
 
-  /// Resolves the first available WebGPU library and returns an owned handle if found.
-  package static func open(
+  /// An override has priority, but an unopened or incomplete library cannot mask the next
+  /// compatible candidate. Disabling defaults restricts the search to caller-supplied paths.
+  internal static func resolve(
     searchPaths: [String] = [],
-    includeDefaultCandidates: Bool = true
-  ) -> WebGPULoadedLibrary? {
-    var ignoredCandidates: [String] = []
-    return openTrackingCandidates(
-      searchPaths: searchPaths,
-      includeDefaultCandidates: includeDefaultCandidates,
-      probedCandidates: &ignoredCandidates
-    )
-  }
+    includeDefaultCandidates: Bool = true,
+    open: (String) -> (any WebGPUSymbolSource)? = { DynamicLibrary(path: $0) }
+  ) -> WebGPUResolution {
+    var seen: Set<String> = []
+    var paths: [String] = []
+    var missing: WebGPUMissingSymbol?
 
-  /// Probes the host without retaining a handle, returning `.softwareReference` if none found.
-  package static func probe(
-    searchPaths: [String] = [],
-    includeDefaultCandidates: Bool = true
-  ) -> WebGPUProbeResult {
-    var candidates: [String] = []
-    if let loaded = openTrackingCandidates(
-      searchPaths: searchPaths,
-      includeDefaultCandidates: includeDefaultCandidates,
-      probedCandidates: &candidates
-    ) {
-      return WebGPUProbeResult(
-        adapterInfo: loaded.adapterInfo,
-        procTable: loaded.procTable,
-        probedCandidates: candidates
-      )
+    func firstDynamic(
+      _ candidates: [(kind: WebGPUBackendKind, path: String)]
+    ) -> WebGPUProvider? {
+      for candidate in candidates where seen.insert(candidate.path).inserted {
+        paths.append(candidate.path)
+        guard let source = open(candidate.path) else { continue }
+        do {
+          return try WebGPUProvider(source: source, kind: candidate.kind)
+        } catch {
+          if missing == nil { missing = error }
+        }
+      }
+      return nil
     }
-    return WebGPUProbeResult(
-      adapterInfo: .softwareReference,
-      procTable: nil,
-      probedCandidates: candidates
+
+    let explicit = buildExplicitCandidates(
+      searchPaths: searchPaths,
+      envOverride: includeDefaultCandidates
+        ? SerenaConfiguration.environmentVariable("SERENA_WEBGPU_LIB")
+        : nil
     )
+    var provider = firstDynamic(explicit)
+    if provider == nil, includeDefaultCandidates {
+      if let bundled {
+        paths.append(bundled.path)
+        provider = bundled
+      } else {
+        provider = firstDynamic(buildDefaultDynamicCandidates())
+      }
+    }
+    return WebGPUResolution(
+      provider: provider, probedCandidates: paths, firstMissingSymbol: missing)
   }
 
   internal static var isUnifiedMemoryHost: Bool {
@@ -228,90 +141,6 @@ package enum WebGPUDynamicLoader {
     #else
       return false
     #endif
-  }
-
-  private static func openTrackingCandidates(
-    searchPaths: [String],
-    includeDefaultCandidates: Bool,
-    probedCandidates: inout [String]
-  ) -> WebGPULoadedLibrary? {
-    var seen: Set<String> = []
-    func recordCandidate(_ path: String) -> Bool {
-      if seen.insert(path).inserted {
-        probedCandidates.append(path)
-        return true
-      }
-      return false
-    }
-
-    // Tier 1: Explicit SERENA_WEBGPU_LIB override (when includeDefaultCandidates) or searchPaths.
-    let explicit = buildExplicitCandidates(
-      searchPaths: searchPaths,
-      envOverride: includeDefaultCandidates
-        ? SerenaConfiguration.environmentVariable("SERENA_WEBGPU_LIB")
-        : nil
-    )
-    if let loaded = openFirstDynamic(candidates: explicit, recordCandidate: recordCandidate) {
-      return loaded
-    }
-
-    guard includeDefaultCandidates else {
-      return nil
-    }
-
-    // Tier 2: Statically linked bundled wgpu-native (CSerenaWGPUBridge).
-    if WebGPULibraryBox.isBundledStaticAvailable {
-      _ = recordCandidate(WebGPULibraryBox.bundledLibrarySentinel)
-      if let bundled = openBundledStatic() {
-        return bundled
-      }
-    }
-
-    // Tier 3: Workspace .serena-deps/webgpu/lib/ + standard system shared library search.
-    let defaults = buildDefaultDynamicCandidates()
-    return openFirstDynamic(candidates: defaults, recordCandidate: recordCandidate)
-  }
-
-  private static func openBundledStatic() -> WebGPULoadedLibrary? {
-    let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
-    let table = inspectSymbols(box: box)
-    guard table.isComplete else { return nil }
-    let info = WebGPUAdapterInfo(
-      backendKind: .wgpuNative,
-      name: "wgpu-native WebGPU (Bundled Static C ABI)",
-      libraryPath: WebGPULibraryBox.bundledLibrarySentinel,
-      supportsDualSourceBlending: true,
-      supportsUnifiedMemoryDirectWrite: isUnifiedMemoryHost,
-      maxTextureDimension2D: 8_192
-    )
-    return WebGPULoadedLibrary(adapterInfo: info, procTable: table, libraryBox: box)
-  }
-
-  private static func openFirstDynamic(
-    candidates: [(kind: WebGPUBackendKind, path: String)],
-    recordCandidate: (String) -> Bool
-  ) -> WebGPULoadedLibrary? {
-    for candidate in candidates {
-      guard recordCandidate(candidate.path) else { continue }
-      guard let box = WebGPULibraryBox.openDynamic(candidate.path) else { continue }
-      let table = inspectSymbols(box: box)
-      if table.isComplete {
-        let name =
-          candidate.kind == .dawn
-          ? "Google Dawn WebGPU (Dynamic C ABI)"
-          : "wgpu-native WebGPU (Dynamic C ABI)"
-        let info = WebGPUAdapterInfo(
-          backendKind: candidate.kind,
-          name: name,
-          libraryPath: candidate.path,
-          supportsDualSourceBlending: true,
-          supportsUnifiedMemoryDirectWrite: isUnifiedMemoryHost,
-          maxTextureDimension2D: 8_192
-        )
-        return WebGPULoadedLibrary(adapterInfo: info, procTable: table, libraryBox: box)
-      }
-    }
-    return nil
   }
 
   private static func currentWorkingDirectory() -> String? {
@@ -415,16 +244,5 @@ package enum WebGPUDynamicLoader {
       return "\(parent)\\"
     }
     return parent
-  }
-
-  private static func inspectSymbols(box: WebGPULibraryBox) -> WebGPUProcTable {
-    WebGPUProcTable(
-      hasCreateInstance: unsafe box.loadSymbol("wgpuCreateInstance") != nil,
-      hasInstanceRelease: unsafe box.loadSymbol("wgpuInstanceRelease") != nil,
-      hasCreateShaderModule: unsafe box.loadSymbol("wgpuDeviceCreateShaderModule") != nil,
-      hasCreateRenderPipeline: unsafe box.loadSymbol("wgpuDeviceCreateRenderPipeline") != nil,
-      hasCreateBuffer: unsafe box.loadSymbol("wgpuDeviceCreateBuffer") != nil,
-      hasQueueSubmit: unsafe box.loadSymbol("wgpuQueueSubmit") != nil
-    )
   }
 }

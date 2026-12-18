@@ -29,13 +29,61 @@ capacity. Radial clipping and Vulkan bind groups keep small collections inline. 
 [limits forced inlining on wasm32][inlining]. Serena's render modules already leave
 inlining to the Swift optimizer.
 
-The next GPU allocation experiment is
-[`makeUberBindGroup`](../Sources/SerenaGPU/WebGPUDriverPipelines+BindGroups.swift).
-It constructs four WebGPU entries and can append a fifth for outlines. The descriptor
-borrows those entries only during the native call. A fixed inline buffer and a span of
-the initialized entries are candidates for that lifetime. Measure allocation counts on
-classic and outline draws before adopting it. The returned `OwnedBindGroup` has a longer
-lifetime. Preserve its ownership through command encoding, validation and error unwinding.
+[`makeUberBindGroup`](../Sources/SerenaGPU/WebGPUDriverPipelines+BindGroups.swift) builds
+four entries for classic draws and five for outlines. Swift specializes the helper on
+the entry count. The descriptor borrows the `InlineArray` storage through a span for
+one synchronous call. The frame owns the returned bind group through submission or
+error unwinding. Only the descriptor entries fit the shorter lifetime.
+
+### Measuring descriptor construction
+
+On an Apple M5 Pro with Swift 6.4.4 and whole-module release optimization, the following
+costs cover entry construction and a synchronous C checksum. The C function has the
+signature of `wgpuDeviceCreateBindGroup`. It reads the binding order, handles, offsets,
+sizes and layout while the descriptor is valid. Every variant must agree on those values.
+
+| Entry storage | Allocations per call | Bytes per call | Median ns per call |
+| --- | ---: | ---: | ---: |
+| Classic, Swift Array | 1 | 256 | 31.69 |
+| Classic, InlineArray | 0 | 0 | 10.17 |
+| Outline, Swift Array with append | 2 | 736 | 66.97 |
+| Outline, InlineArray | 0 | 0 | 6.37 |
+
+Alternate order across 12 paired runs. Warm up each case for 2,048 calls. Count allocations
+on the calling thread with `CSerenaAlloc` for 100,000 calls. Time seven separate batches
+of 100,000 calls and report the median of the run medians. Clear, effect and backdrop
+blur controls also have zero temporary allocations. The measurement excludes the group
+owner, native driver, upload, encoding and presentation. It cannot predict frame time.
+[WebGPUBindGroupTests](../Tests/SerenaGPUTests/WebGPUBindGroupTests.swift) checks the
+real layouts against the CPU renderer across alternating atlas pages.
+
+## WebGPU provider lifetime
+
+[Resolution](../Sources/SerenaGPU/WebGPUDynamicLoader.swift) constructs a typed
+[provider](../Sources/SerenaGPU/WebGPUProvider.swift) for each candidate in priority
+order. A candidate missing any required entry point is ineligible. External texture
+import needs all eight retain and metadata operations together. Logging is independent.
+The selected provider owns its symbol source. Every context keeps that provider alive
+while native objects release their handles. Device capabilities come from the adapter
+and device queries. Matching symbol names alone cannot verify ABI compatibility.
+
+Adapter and device requests use `AllowProcessEvents` and an explicit instance pump.
+Each callback publishes one response under a mutex. The caller takes a successful
+handle once. A timeout ends bootstrap without starting a competing adapter request.
+Instance teardown can deliver a final response, so the request keeps the library and
+device error sink alive until native teardown returns. Unclaimed handles are released
+outside the callback and lock. [Bootstrap tests](../Tests/SerenaGPUTests/WebGPUBootstrapTests.swift)
+cover cancellation, late success and concurrent consumption.
+
+Run `WebGPUProviderTests` to exercise incomplete sources, optional capabilities and
+ownership. For the native path on macOS, run the GPU suite with explicit provider and
+hardware requirements so CPU fallback cannot satisfy the pixel checks.
+
+```sh
+SERENA_BUNDLED_WGPU=1 SERENA_REQUIRE_GPU=1 SERENA_GPU_BACKEND=wgpu \
+  swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit \
+  --filter SerenaGPUTests
+```
 
 ## Thread and lifetime boundaries
 

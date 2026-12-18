@@ -1,63 +1,97 @@
 internal import CWebGPU
 internal import SerenaRender
+private import Synchronization
 
-private struct AdapterCallbackPayload: Sendable {
-  var status: WGPURequestAdapterStatus = WGPURequestAdapterStatus_Unavailable
-  var adapter: AdapterHandle?
-  var message: String = ""
-  var done: Bool = false
-}
+/// A callback owns one retain until delivery. The caller owns another through the last
+/// native call, including instance teardown on timeout. Only the caller transfers a
+/// successful handle. Unclaimed handles are released outside the callback and the lock.
+@safe
+internal final class WebGPUBootstrapRequest<Handle: Sendable>: Sendable {
+  private struct Response: Sendable {
+    let handle: Handle?
+    let failure: String?
+  }
 
-private struct DeviceCallbackPayload: Sendable {
-  var status: WGPURequestDeviceStatus = WGPURequestDeviceStatus_Error
-  var device: DeviceHandle?
-  var message: String = ""
-  var done: Bool = false
+  private let response = Mutex<Response?>(nil)
+  private let release: @Sendable (Handle) -> Void
+
+  init(release: @escaping @Sendable (Handle) -> Void) {
+    self.release = release
+  }
+
+  func complete(_ handle: Handle?, succeeded: Bool, failure: @autoclosure () -> String) {
+    let error = succeeded && handle != nil ? nil : failure()
+    response.withLock { $0 = Response(handle: handle, failure: error) }
+  }
+
+  var done: Bool { response.withLock { $0 != nil } }
+  var failed: Bool { response.withLock { $0?.failure != nil } }
+
+  func take(_ operation: String, onFailure: () -> Void) throws(SerenaGPUError) -> Handle {
+    let result = response.withLock { response in
+      defer { response = nil }
+      return response
+    }
+    if let result, let handle = result.handle {
+      if result.failure == nil { return handle }
+      release(handle)
+    }
+    // AllowProcessEvents confines delivery to native calls on this instance. Releasing the
+    // instance can synchronously deliver a callback for an operation that timed out.
+    withExtendedLifetime(self, onFailure)
+    let reason = result?.failure ?? "callback did not complete"
+    throw .hardwareUnavailable("\(operation) failed: \(reason)")
+  }
+
+  deinit {
+    if let unclaimed = response.withLock({ $0?.handle }) {
+      release(unclaimed)
+    }
+  }
 }
 
 extension WebGPUContext {
   internal static func bootstrapHandles(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+    procs: WebGPUProvider,
     errorSink: DeviceErrorSink
   ) throws(SerenaGPUError) -> (
     instance: InstanceHandle, adapter: AdapterHandle, device: DeviceHandle, queue: QueueHandle
   ) {
-    let instance: InstanceHandle? = withExtendedLifetime(box) {
+    let instance: InstanceHandle? = withExtendedLifetime(procs) {
       guard let raw = unsafe procs.createInstance(nil) else { return nil }
       return unsafe InstanceHandle(raw)
     }
     guard let instance else {
       throw .hardwareUnavailable("wgpuCreateInstance returned null")
     }
-    let (adapter, adapterErr) = requestAdapterWithFallback(
-      box: box, procs: procs, instance: instance)
-    guard let adapter else {
-      withExtendedLifetime(box) { unsafe procs.instanceRelease(instance.opaque) }
-      throw .hardwareUnavailable("wgpuInstanceRequestAdapter failed: \(adapterErr)")
+    var adapterRequest = requestAdapter(procs: procs, instance: instance, forceFallback: false)
+    if adapterRequest.failed {
+      adapterRequest = requestAdapter(procs: procs, instance: instance, forceFallback: true)
     }
-    let dualSource = withExtendedLifetime(box) {
+    let adapter = try adapterRequest.take("wgpuInstanceRequestAdapter") {
+      withExtendedLifetime(procs) { unsafe procs.instanceRelease(instance.opaque) }
+    }
+    let dualSource = withExtendedLifetime(procs) {
       unsafe procs.adapterHasFeature(adapter.opaque, WGPUFeatureName_DualSourceBlending) != 0
     }
-    let (device, deviceErr) = requestDevice(
-      box: box, procs: procs, instance: instance, adapter: adapter,
+    let deviceRequest = requestDevice(
+      procs: procs, instance: instance, adapter: adapter,
       enableDualSource: dualSource, errorSink: errorSink
     )
-    guard let device else {
-      withExtendedLifetime(box) {
+    let device = try deviceRequest.take("wgpuAdapterRequestDevice") {
+      withExtendedLifetime(procs) {
         withExtendedLifetime(errorSink) {
           unsafe procs.adapterRelease(adapter.opaque)
           unsafe procs.instanceRelease(instance.opaque)
         }
       }
-      throw .hardwareUnavailable("wgpuAdapterRequestDevice failed: \(deviceErr)")
     }
-    let queue: QueueHandle? = withExtendedLifetime(box) {
+    let queue: QueueHandle? = withExtendedLifetime(procs) {
       guard let raw = unsafe procs.deviceGetQueue(device.opaque) else { return nil }
       return unsafe QueueHandle(raw)
     }
     guard let queue else {
-      withExtendedLifetime(box) {
+      withExtendedLifetime(procs) {
         withExtendedLifetime(errorSink) {
           unsafe procs.deviceRelease(device.opaque)
           unsafe procs.adapterRelease(adapter.opaque)
@@ -69,28 +103,15 @@ extension WebGPUContext {
     return (instance, adapter, device, queue)
   }
 
-  private static func requestAdapterWithFallback(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
-    instance: InstanceHandle
-  ) -> (AdapterHandle?, String) {
-    let primary = requestSingleAdapter(
-      box: box, procs: procs, instance: instance, forceFallback: false)
-    if primary.0 != nil { return primary }
-    let fallback = requestSingleAdapter(
-      box: box, procs: procs, instance: instance, forceFallback: true)
-    if fallback.0 != nil { return fallback }
-    return (nil, fallback.1.isEmpty ? primary.1 : fallback.1)
-  }
-
-  private static func requestSingleAdapter(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+  private static func requestAdapter(
+    procs: WebGPUProvider,
     instance: InstanceHandle,
     forceFallback: Bool
-  ) -> (AdapterHandle?, String) {
-    let state = CallbackMutexBox(AdapterCallbackPayload())
-    withExtendedLifetime(box) {
+  ) -> WebGPUBootstrapRequest<AdapterHandle> {
+    let state = WebGPUBootstrapRequest<AdapterHandle> { adapter in
+      withExtendedLifetime(procs) { unsafe procs.adapterRelease(adapter.opaque) }
+    }
+    withExtendedLifetime(procs) {
       let rawBox = unsafe Unmanaged.passRetained(state).toOpaque()
       var options = unsafe WGPURequestAdapterOptions(
         nextInChain: nil,
@@ -103,39 +124,27 @@ extension WebGPUContext {
       )
       let callbackInfo = unsafe WGPURequestAdapterCallbackInfo(
         nextInChain: nil,
-        mode: WGPUCallbackMode_AllowSpontaneous,
+        mode: WGPUCallbackMode_AllowProcessEvents,
         callback: { status, adapter, message, userdata1, _ in
           guard let ptr = unsafe userdata1 else { return }
-          let box = unsafe Unmanaged<CallbackMutexBox<AdapterCallbackPayload>>.fromOpaque(ptr)
+          let box = unsafe Unmanaged<WebGPUBootstrapRequest<AdapterHandle>>.fromOpaque(ptr)
             .takeRetainedValue()
           let handle = unsafe adapter.map { unsafe AdapterHandle($0) }
           let msg = unsafe WGPUStringBridge.toSwiftString(message)
-          box.update {
-            $0.status = status
-            $0.adapter = handle
-            $0.message = msg
-            $0.done = true
-          }
+          box.complete(
+            handle, succeeded: status == WGPURequestAdapterStatus_Success,
+            failure: msg.isEmpty ? "status=\(status.rawValue)" : msg
+          )
         },
         userdata1: rawBox,
         userdata2: nil
       )
       _ = unsafe procs.instanceRequestAdapter(instance.opaque, &options, callbackInfo)
-      pollUntilDone(box: box, procs: procs, instance: instance, device: nil) {
-        state.snapshot().done
+      pollUntilDone(procs: procs, instance: instance, device: nil) {
+        state.done
       }
     }
-    let snap = state.snapshot()
-    guard snap.done else {
-      return (nil, "requestAdapter callback did not complete")
-    }
-    if snap.status == WGPURequestAdapterStatus_Success, let adapter = snap.adapter {
-      return (adapter, "")
-    }
-    if let staleAdapter = snap.adapter {
-      withExtendedLifetime(box) { unsafe procs.adapterRelease(staleAdapter.opaque) }
-    }
-    return (nil, snap.message.isEmpty ? "status=\(snap.status.rawValue)" : snap.message)
+    return state
   }
 
   private static func makeUncapturedErrorCallback(
@@ -156,35 +165,34 @@ extension WebGPUContext {
   }
 
   private static func requestDevice(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+    procs: WebGPUProvider,
     instance: InstanceHandle,
     adapter: AdapterHandle,
     enableDualSource: Bool,
     errorSink: DeviceErrorSink
-  ) -> (DeviceHandle?, String) {
-    let state = CallbackMutexBox(DeviceCallbackPayload())
+  ) -> WebGPUBootstrapRequest<DeviceHandle> {
+    let state = WebGPUBootstrapRequest<DeviceHandle> { device in
+      withExtendedLifetime((procs, errorSink)) { unsafe procs.deviceRelease(device.opaque) }
+    }
     var features: [WGPUFeatureName] = []
     if enableDualSource { features.append(WGPUFeatureName_DualSourceBlending) }
 
-    withExtendedLifetime(box) {
+    withExtendedLifetime(procs) {
       withExtendedLifetime(errorSink) {
         let rawBox = unsafe Unmanaged.passRetained(state).toOpaque()
         let callbackInfo = unsafe WGPURequestDeviceCallbackInfo(
           nextInChain: nil,
-          mode: WGPUCallbackMode_AllowSpontaneous,
+          mode: WGPUCallbackMode_AllowProcessEvents,
           callback: { status, device, message, userdata1, _ in
             guard let ptr = unsafe userdata1 else { return }
-            let box = unsafe Unmanaged<CallbackMutexBox<DeviceCallbackPayload>>.fromOpaque(ptr)
+            let box = unsafe Unmanaged<WebGPUBootstrapRequest<DeviceHandle>>.fromOpaque(ptr)
               .takeRetainedValue()
             let handle = unsafe device.map { unsafe DeviceHandle($0) }
             let msg = unsafe WGPUStringBridge.toSwiftString(message)
-            box.update {
-              $0.status = status
-              $0.device = handle
-              $0.message = msg
-              $0.done = true
-            }
+            box.complete(
+              handle, succeeded: status == WGPURequestDeviceStatus_Success,
+              failure: msg.isEmpty ? "status=\(status.rawValue)" : msg
+            )
           },
           userdata1: rawBox,
           userdata2: nil
@@ -207,31 +215,20 @@ extension WebGPUContext {
             }
           }
         }
-        pollUntilDone(box: box, procs: procs, instance: instance, device: nil) {
-          state.snapshot().done
+        pollUntilDone(procs: procs, instance: instance, device: nil) {
+          state.done
         }
       }
     }
-    let snap = state.snapshot()
-    guard snap.done else { return (nil, "requestDevice callback did not complete") }
-    if snap.status == WGPURequestDeviceStatus_Success, let device = snap.device {
-      return (device, "")
-    }
-    if let staleDevice = snap.device {
-      withExtendedLifetime(box) {
-        withExtendedLifetime(errorSink) { unsafe procs.deviceRelease(staleDevice.opaque) }
-      }
-    }
-    return (nil, snap.message.isEmpty ? "status=\(snap.status.rawValue)" : snap.message)
+    return state
   }
 
   internal static func queryAdapterInfo(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+    procs: WebGPUProvider,
     adapter: AdapterHandle,
     fallback: String
   ) -> (name: String, isD3D12: Bool) {
-    withExtendedLifetime(box) {
+    withExtendedLifetime(procs) {
       var info = unsafe WGPUAdapterInfo()
       guard unsafe procs.adapterGetInfo(adapter.opaque, &info) == WGPUStatus_Success else {
         return (fallback, false)
@@ -261,12 +258,11 @@ extension WebGPUContext {
   }
 
   internal static func queryMaxTextureDimension2D(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+    procs: WebGPUProvider,
     device: DeviceHandle,
     adapter: AdapterHandle
   ) -> Int {
-    withExtendedLifetime(box) {
+    withExtendedLifetime(procs) {
       var limits = unsafe WGPULimits()
       if unsafe procs.deviceGetLimits(device.opaque, &limits) == WGPUStatus_Success {
         let dim = unsafe limits.maxTextureDimension2D
@@ -282,11 +278,10 @@ extension WebGPUContext {
   }
 
   internal static func querySupportsTimestampQueries(
-    box: WebGPULibraryBox,
-    procs: WebGPUNativeProcs,
+    procs: WebGPUProvider,
     adapter: AdapterHandle
   ) -> Bool {
-    withExtendedLifetime(box) {
+    withExtendedLifetime(procs) {
       unsafe procs.adapterHasFeature(adapter.opaque, WGPUFeatureName_TimestampQuery) != 0
     }
   }

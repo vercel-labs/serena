@@ -106,6 +106,13 @@ before the linked libraries. Unset them and relaunch to test the defaults. Witho
 linked library, Serena searches for compatible shared libraries such as `libSDL3.so.0`,
 `libwgpu_native.so`, and `libaccesskit.so`. Without SDL3, a live window can't open.
 
+Serena skips an incomplete WebGPU override. If a library opened but no candidate
+qualified, hardware-only WebGPU initialization reports the first missing symbol and
+library path. Automatic execution can fall back to the CPU. Use a library built against
+matching headers. A failed adapter response can trigger a fallback adapter request on
+the same provider. A timeout ends the attempt. Device setup never switches libraries.
+See <doc:MetalAndGPUBackends> for backend selection and fallback.
+
 On the build machine, stripping uses `strip` and tarball creation uses `tar -czf`. On the
 target machine, `AppRun` in tarballs and AppImages needs `/bin/sh` and `dirname`. See
 <doc:PackagingAndDistribution> for architecture limits, Swift runtime staging, and tools

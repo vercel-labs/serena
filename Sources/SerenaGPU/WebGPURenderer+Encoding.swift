@@ -3,7 +3,7 @@ internal import SerenaRender
 
 extension WebGPURenderer {
   func createCommandEncoder(label: String) -> CommandEncoderHandle? {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe WGPUStringBridge.withStringView(label) { view in
         var desc = unsafe WGPUCommandEncoderDescriptor(nextInChain: nil, label: view)
         guard
@@ -15,7 +15,7 @@ extension WebGPURenderer {
   }
 
   func finishCommandEncoder(_ encoder: CommandEncoderHandle) -> CommandBufferHandle? {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       var desc = unsafe WGPUCommandBufferDescriptor(
         nextInChain: nil, label: WGPUStringBridge.empty)
       guard let raw = unsafe context.procs.commandEncoderFinish(encoder.opaque, &desc) else {
@@ -32,7 +32,7 @@ extension WebGPURenderer {
     clearColor: SIMD4<Float>
   ) -> RenderPassEncoderHandle? {
     let safeClear = Self.sanitizeColor(clearColor)
-    return withExtendedLifetime(context.libraryBox) {
+    return withExtendedLifetime(context) {
       var colorAttachment = unsafe WGPURenderPassColorAttachment(
         nextInChain: nil,
         view: view.opaque,
@@ -66,14 +66,14 @@ extension WebGPURenderer {
   }
 
   func endAndReleasePass(_ pass: RenderPassEncoderHandle) {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderEnd(pass.opaque)
       unsafe context.procs.renderPassEncoderRelease(pass.opaque)
     }
   }
 
   func setPassViewport(pass: RenderPassEncoderHandle, width: Int, height: Int) {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetViewport(
         pass.opaque, 0, 0, Float(max(width, 1)), Float(max(height, 1)), 0.0, 1.0)
     }
@@ -91,7 +91,7 @@ extension WebGPURenderer {
     let y0 = min(max(rect.y0, 0), boundH)
     let x1 = min(max(rect.x1, x0), boundW)
     let y1 = min(max(rect.y1, y0), boundH)
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetScissorRect(
         pass.opaque, UInt32(x0), UInt32(y0), UInt32(x1 - x0), UInt32(y1 - y0))
     }
@@ -123,7 +123,7 @@ extension WebGPURenderer {
       pass: pass, rect: PixelRect(x0: 0, y0: 0, x1: width, y1: height),
       targetWidth: width, targetHeight: height
     )
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, pipe.opaque)
       unsafe context.procs.renderPassEncoderSetBindGroup(
         pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
@@ -140,7 +140,7 @@ extension WebGPURenderer {
     height: Int,
     bytesPerRow: Int
   ) {
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       var src = unsafe WGPUTexelCopyTextureInfo(
         texture: texture.opaque,
         mipLevel: 0,

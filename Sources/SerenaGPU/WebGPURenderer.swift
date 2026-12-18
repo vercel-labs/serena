@@ -135,7 +135,7 @@ internal final class WebGPURenderer {
       throw .deviceError("wgpuDeviceCreateCommandEncoder returned null")
     }
     defer {
-      withExtendedLifetime(context.libraryBox) {
+      withExtendedLifetime(context) {
         unsafe context.procs.commandEncoderRelease(encoder.opaque)
       }
     }
@@ -432,7 +432,7 @@ extension WebGPURenderer {
       throw .deviceError("wgpuDeviceCreateCommandEncoder returned null")
     }
     defer {
-      withExtendedLifetime(context.libraryBox) {
+      withExtendedLifetime(context) {
         unsafe context.procs.commandEncoderRelease(encoder.opaque)
       }
     }
@@ -478,7 +478,7 @@ extension WebGPURenderer {
     guard let commandBuffer = finishCommandEncoder(encoder) else {
       throw .deviceError("wgpuCommandEncoderFinish returned null")
     }
-    withExtendedLifetime(context.libraryBox) {
+    withExtendedLifetime(context) {
       var cb: WGPUCommandBuffer? = unsafe commandBuffer.opaque
       withUnsafePointer(to: &cb) { ptr in
         unsafe context.procs.queueSubmit(context.queue.opaque, 1, ptr)
@@ -518,7 +518,7 @@ extension WebGPURenderer {
     ) { clamped, ranges throws(SerenaGPUError) in
       setPassScissor(
         pass: pass, rect: clamped, targetWidth: target.width, targetHeight: target.height)
-      withExtendedLifetime(context.libraryBox) {
+      withExtendedLifetime(context) {
         unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, clearPipe.opaque)
         unsafe context.procs.renderPassEncoderSetBindGroup(
           pass.opaque, 0, clearBG.bindGroup.opaque, 0, nil)
