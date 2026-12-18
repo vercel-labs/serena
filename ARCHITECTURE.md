@@ -22,6 +22,9 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
    `wgpu-native`. `SerenaRef` provides CPU rendering for comparison and fallback.
    See [backend selection](Sources/Serena/Serena.docc/MetalAndGPUBackends.md).
 
+The [rendering audit](research/rendering.md) covers live subscription ownership, damage
+tracking, draw ordering and how to measure each path.
+
 ## Keep dependencies local
 
 - [Serena.swift](Sources/Serena/Serena.swift) re-exports only `SerenaCore`, `SerenaUI`, and

@@ -1,0 +1,151 @@
+# Rendering work and ownership
+
+## What to take from Rune
+
+At [Rune's dev revision e8662cdb5][rune], the most useful distinction is when to pay
+for work. A scene commit determines which live sources can wake a window. A frame
+determines how much content changed. A draw selects a pipeline and a range of records.
+
+| Rune evidence | Decision for Serena |
+| --- | --- |
+| The [presenter][worker] reuses publication buffers with a retention limit (`16812ef5b`). [Selectors][selector] retain tracked reads (`d373806c8`). | Let the [retained scene](../Sources/SerenaRuntime/Scene/RetainedSceneTree.swift) own its subscriptions. On a delta, visit incoming and displaced payloads. |
+| [Damage culling][rects] clips padded bounds, widens area arithmetic and bounds the pair search. | Stream bounds into a [32-slot accumulator](../Sources/SerenaRender/DamageAccumulator.swift). Keep the four-scissor limit and use a conservative union for highly fragmented damage. |
+| [Draw runs][runs] emit painter-ordered draws through a callback. `81e44310f` defers scheduling work that cannot change short runs. | Resolve each split once in [SerenaRender](../Sources/SerenaRender/PinnedSpanPlanner.swift). Both backends bind their own pipelines and encode the selected ranges directly. |
+| [Offset patches][offset] are restricted by clip, hit and snap state (`125091434`). | Keep one pass responsible for painted geometry and hit entries. Require frame-by-frame equivalence before introducing a second way to move subtrees. |
+| [Display pacing][pacing] uses a hardware phase anchor on fixed-refresh screens (`840c8286f`). | Measure input-to-presentation latency on fixed and variable refresh displays before adjusting Serena's wake deadlines. |
+
+Rune also separates partial raster work from the final presentation in `0a177b4b2`.
+Keep those measurements separate in Serena. `RenderPipeline.buildFrameStats` reports the
+planned damage. Both `WebGPUSurface` and `MetalRenderer+Surface` can promote a partial
+plan to a full draw after acquiring a fresh or suboptimal surface. A future presentation
+profile should record that decision at the backend alongside the final blit. The number
+of planned scissors alone cannot establish how many pixels reached the display.
+
+## Where inline storage pays off
+
+A follow-up review of Rune through [`777189430`][bindings] found two different storage
+lifetimes. [Grid rows][grids] reuse their buffers across invalidations and shed excess
+capacity. Radial clipping and Vulkan bind groups keep small collections inline. Rune also
+[limits forced inlining on wasm32][inlining]. Serena's render modules already leave
+inlining to the Swift optimizer.
+
+The next GPU allocation experiment is
+[`makeUberBindGroup`](../Sources/SerenaGPU/WebGPUDriverPipelines+BindGroups.swift).
+It constructs four WebGPU entries and can append a fifth for outlines. The descriptor
+borrows those entries only during the native call. A fixed inline buffer and a span of
+the initialized entries are candidates for that lifetime. Measure allocation counts on
+classic and outline draws before adopting it. The returned `OwnedBindGroup` has a longer
+lifetime. Preserve its ownership through command encoding, validation and error unwinding.
+
+## Thread and lifetime boundaries
+
+Rune's ordinary view, layout and paint path runs on its caller. Its threaded presenter can
+sample retained layers, with an optional exclusive Metal presentation lease. Serena already
+has separate app and render workers on desktop. Each window's structured tasks consume
+coalesced work. The app actor hands a noncopyable commit to the render actor. A dedicated
+executor gives the GPU a stable thread while the app actor evaluates the next view.
+
+A live producer can run on any thread. It publishes through the source's synchronization
+and invokes a snapshot of its observers outside that lock. The desktop callback signals the
+window's render channel without inspecting the scene or starting a task per update.
+A callback already in that snapshot can finish after observer removal.
+
+`RetainedSceneTree` owns one `LiveWakeRegistry` while a wake handler is installed. Attaching
+the handler visits all retained payloads. Each commit counts incoming references before
+retiring displaced ones. A shared source can move between nodes without losing its token.
+An exiting parent keeps its children and masks subscribed through their last visible frame.
+Pruning releases references at payload removal. External textures use their immutable IDs
+as keys so producer retirement cannot strand a count or retain a GPU resource.
+
+## Scheduling question to measure
+
+Rune's presenter waits for a command or an attempt's deadline. In Serena,
+`ScrollCoordinator` can schedule a 750 ms scroll indicator hold. During that hold,
+`DesktopWindowWorkers` treats a future `.deadline` as interactive demand and waits for
+the next display tick even when it has no drawable to submit. That can mean about 90
+checks at 120 Hz if the window has no other work.
+
+The next experiment should count worker wakeups and measure input-to-present latency
+during that hold. An interruptible wait must wake for new input, visibility, resize,
+teardown or cancellation. Exercise replacement and cancellation of
+the pending deadline with a controllable clock and fence stale attempts. Keep the
+channel's one buffered signal and single consumer. Starting a task per display tick or
+racing two consumers of the same stream would complicate cancellation and delivery.
+
+## Record identity and paint order
+
+A GPU instance has 128 bytes without padding. Layer cache metadata contains integer bits in
+float lanes. Equal NaN payloads must match, and different sign bits on zero can distinguish
+keys. Damage and upload share the same block comparison and refine differences in ascending
+index order. Their baselines have different lifetimes. Damage tracks a retained framebuffer.
+Uploads track each writable vertex buffer, including its layer composites.
+
+Only a clean baseline with matching viewport, clear and flags can skip an identical frame.
+A hazardous frame and the first clean frame after it require whole draws. For changed
+records, include both old and new coverage before overwriting a baseline slot. A layer's
+bounds read forward through its matching end marker. Once a changed layer covers a
+subtree, the planner still checks each changed marker and advances the baseline without
+scanning the subtree again. Culling processes the entire layer as one unit and
+bridges nearby runs in painter order. The output ranges can grow with visible fragmentation.
+There is no per-instance array of culling candidates.
+
+A changed scope boundary can alter opacity without moving a single visible quad. A
+destination-in mask can also erase its parent outside the mask's own bounds. Moving a
+boundary or switching a nested layer into or out of mask mode therefore forces a whole
+draw and establishes the next baseline. When both lists are balanced and the common
+prefix has matching markers, an appended or removed suffix starts at depth zero. It can
+damage just its own visible bounds. In particular, removing an offscreen layer can skip
+drawing and still release its backing texture. `LayerDamageTests` checks pixels against a
+fresh software render. `GPUResidencyTests` checks the offscreen skip and resource release.
+
+A draw can use a specialized shader only after the span satisfies the run budget. Count
+primitive changes before coalescing adjacent uses of the general shader. Defer the first
+callback until the decision is final so a late fallback cannot double-draw earlier records.
+Backend errors propagate immediately through the synchronous throwing callback.
+
+## Verification
+
+Run `swift test --filter 'LiveWakeRegistryTests|SerenaRenderTests|SerenaGPUTests|SerenaMetalTests'`.
+[`DamageCoverageTests`](../Tests/SerenaGPUTests/DamageCoverageTests.swift) uses two seeds
+and 280 frames. It draws the full scene into a fresh reference frame and replays each
+scissor's selected ranges over the retained frame. Comparing the entire result detects
+both missing damage and incorrect culling.
+
+Use `serena-bench --filter render_ --samples 31` in release mode. The damage cases alternate
+two prebuilt 4,096-quad buffers with zero, one or all fills changed and include culling when
+needed. The live case commits a changing sibling beside a cached 1,024-leaf branch, verifies
+delta delivery and checks that the changing sibling and the shared background in the
+cached branch each wake the consumer exactly once. These CPU workloads exclude GPU
+execution, scanout and window-system latency. Run `--check-alloc` separately to
+measure steady ticks including homogeneous, mixed and fallback draw selection.
+
+### Local release measurements
+
+Apple M5 Pro, arm64 macOS, Swift 6.4.4. Each value is the median of 12 run medians,
+with 31 samples per run. Treat these as local CPU timings. They are sensitive to machine
+load and the live commit also includes scheduling between the two actors.
+
+| Workload | Median |
+| --- | ---: |
+| Incremental commit beside 1,024 cached leaves sharing a live background | 16 µs |
+| 4,096 unchanged records | 10 µs |
+| One changed fill and culling | 63.5 µs |
+| 4,096 changed fills and culling | 206 µs |
+
+For paired runs, build both executables with the same
+[workload](../Examples/SerenaBench/RenderWorkload.swift) and registrations, then run
+`serena-bench --compare --base "$BASE" --head "$HEAD" --filter render_ --samples 31 --pairs 12`.
+The comparison randomizes execution order within pairs and tests per-run medians.
+The separate allocation audit measured zero cumulative allocations across 120 ticks.
+Its scope is the steady animation and encoding workload, including draw selection.
+
+[rune]: https://github.com/anomalyco/rune/tree/e8662cdb58efd2596547d165b05d22959afdc26b
+[worker]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-present/src/worker.rs
+[selector]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-core/src/selector/inner.rs
+[rects]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-render-core/src/damaged/cull/rects.rs
+[runs]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-render-core/src/draw/runs.rs
+[offset]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-runtime-paint/src/runtime/paint/cycle/offset.rs
+[pacing]: https://github.com/anomalyco/rune/blob/e8662cdb58efd2596547d165b05d22959afdc26b/crates/rune-present/src/pacing/display_link.rs
+[bindings]: https://github.com/anomalyco/rune/commit/777189430452e7fdad722e64a553286ca0526411
+[grids]: https://github.com/anomalyco/rune/commit/9ae368460eebe58a040161322609752d6c025359
+[inlining]: https://github.com/anomalyco/rune/commit/efba191fc94c9ff1efe857689592d23ee261727e
