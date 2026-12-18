@@ -417,10 +417,14 @@ extension SerenaPerfTests {
     #expect(variableFilter.first?.name == SerenaBenchmarks.millionRowVariableListName)
 
     let allEmpty = await SerenaBenchmarks.runAll(samples: 1, filter: "")
-    #expect(allEmpty.count == 5)
+    let renderNames = [
+      "render_damage_unchanged", "render_damage_sparse", "render_damage_dense", "render_live_delta",
+    ]
+    #expect(allEmpty.count == 5 + renderNames.count)
+    #expect(allEmpty.suffix(renderNames.count).map(\.name) == renderNames)
 
     let allNil = await SerenaBenchmarks.runAll(samples: 1, filter: nil)
-    #expect(allNil.count == 5)
+    #expect(allNil.map(\.name) == allEmpty.map(\.name))
   }
 
   private func expectCLIValidationFailure(_ args: [String]) {

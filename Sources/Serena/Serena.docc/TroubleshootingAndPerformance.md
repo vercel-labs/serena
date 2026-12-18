@@ -15,9 +15,17 @@ and check for steady-frame allocations with `SerenaPerf.AllocationGate`.
 swift build -c release --product serena-bench
 .build/release/serena-bench --samples 3 --check-alloc
 
+# Measure CPU work for retained scene updates and damage planning
+.build/release/serena-bench --filter render_ --samples 31
+
 # Profile the selected rendering backend
 swift run -c release serena-bench --gpu-profile --samples 30
 ```
+
+The `render_damage_` cases compare 4,096 quads with zero, one, or all fills changed.
+They include draw-range culling when pixels need updating. The `render_live_delta` case
+measures an incremental commit across the app and render actors beside a cached branch
+with 1,024 leaves. These cases exclude GPU submission and display latency.
 
 `serena-bench` can fall back to the CPU reference renderer. Check the `Adapter:` line for
 the backend and `hardware` flag before comparing timings.

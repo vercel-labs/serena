@@ -245,7 +245,7 @@ package enum SerenaBenchmarks {
     filter: String? = nil
   ) async -> [BenchmarkResult] {
     var results: [BenchmarkResult] = []
-    results.reserveCapacity(5)
+    results.reserveCapacity(5 + RenderWorkload.allCases.count)
     let defaultWarmup = warmup.map { max($0, 0) }
 
     if matchesFilter(thousandSpringQuadsName, filter: filter) {
@@ -272,6 +272,9 @@ package enum SerenaBenchmarks {
       results.append(
         benchmarkLayoutSolve1000Nodes(samples: samples, warmup: defaultWarmup ?? 2)
       )
+    }
+    for workload in RenderWorkload.allCases where matchesFilter(workload.rawValue, filter: filter) {
+      results.append(await workload.run(samples: samples, warmup: defaultWarmup ?? 2))
     }
     return results
   }
