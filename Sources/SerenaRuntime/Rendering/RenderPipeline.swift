@@ -84,7 +84,9 @@ package final class RenderPipeline {
   package var lastCommitID: UInt64 { latestCommitID }
   package var renderedFrameCount: UInt64 { frameCounter }
   package var trace: MotionTrace { motionTrace }
-  package var hitEntries: [HitEntry] { sceneTree.hitEntries(viewport: viewport) }
+  package var hitEntries: [HitEntry] {
+    sceneTree.hitEntries(viewport: viewport, scroll: scroll)
+  }
   package var mountedMotionNodeCount: Int { motionScene.mountedCount }
   package var exitingMotionNodeCount: Int { motionScene.exitingCount }
   package var hasPendingMotionCompletions: Bool { motionScene.completionEventCount > 0 }
@@ -231,7 +233,7 @@ package final class RenderPipeline {
 
   /// Performs top-to-bottom pixel-to-provenance picking at `point` (in logical points).
   package func pick(at point: SIMD2<Float>) -> PickResult {
-    sceneTree.pick(at: point, viewport: viewport)
+    sceneTree.pick(at: point, viewport: viewport, scroll: scroll)
   }
 
   /// Exports recorded `MotionTrace` frames as motion-lint JSONL.

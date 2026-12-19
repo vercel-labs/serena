@@ -192,20 +192,26 @@ reach the content beneath them.
 - **Anchor-locked height measurement**: Calling `ListController.reportMeasuredHeight(at:height:anchorIndex:)` adjusts `scrollOffset` atomically whenever rows above the visible anchor change height, preventing scroll jumps.
 - **Overscan**: `ListController.needsWindowCommit(forScrollOffset:)` skips view lowering while scrolling stays within the materialized overscan window.
 
+An indexed list draws its section header over the first row. Reserve the header height
+in that row's top padding and use an opaque background for the header. As you scroll,
+the next header pushes the pinned header off the top edge. Leave trailing space for
+the expanded scrollbar so it doesn't cover the last column.
+
 ```swift
 List(
   count: 1_000_000,
   controller: model.listController,
   sections: model.sections,
   estimatedRowHeight: 36.0,
-  spacing: 4.0,
+  autoMeasureRowHeights: true,
   sectionHeader: { descriptor in
     Text(descriptor.id)
       .font(theme.typography.caption)
-      .padding(horizontal: 10, vertical: 4)
+      .padding(top: 4, leading: 10, bottom: 4, trailing: 20)
       .background(theme.palette.surfaceElevated)
   }
 ) { index in
+  let header = model.sections.first { $0.startIndex == index }
   HStack(spacing: 8) {
     Text("#\(index)")
       .font(theme.typography.code)
@@ -213,7 +219,7 @@ List(
     Text("Row \(index)")
       .foregroundStyle(.primary)
   }
-  .padding(horizontal: 10, vertical: 6)
+  .padding(top: 6 + Float(header?.headerHeight ?? 0), leading: 10, bottom: 6, trailing: 20)
 }
 ```
 

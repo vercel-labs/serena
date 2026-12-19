@@ -141,31 +141,29 @@ extension ScrollCoordinator {
     return 16.0
   }
 
-  internal func resolveStickyDeltaY(
+  internal func resolveStickyY(
     for payload: PresentedNodePayload,
     rect: LayoutRect,
     scrollOrigins: [(id: NodeID, originY: Float)],
     sceneTree: RetainedSceneTree
-  ) -> Float {
+  ) -> Float? {
     guard let pin = payload.visual.stickyPin,
       pin.pinTop.isFinite && pin.minContentY.isFinite && pin.maxContentY.isFinite,
       let entry = containers[pin.scrollContainerID],
       rect.y.isFinite && rect.height.isFinite
     else {
-      return 0.0
+      return nil
     }
-    let scrollOffsetY = Float(entry.physics.offset.y)
-    guard scrollOffsetY.isFinite else { return 0.0 }
+    let scrollOffsetY = entry.physics.offset.y
+    guard scrollOffsetY.isFinite else { return nil }
     let containerOriginY = resolveScrollOriginY(
       for: pin.scrollContainerID, scrollOrigins: scrollOrigins, sceneTree: sceneTree
     )
-    let safeHeight = max(rect.height, 0.0)
-    let maxPinY = max(pin.minContentY, pin.maxContentY - safeHeight)
-    let desiredContentY = scrollOffsetY + pin.pinTop
-    let targetContentY = min(max(desiredContentY, pin.minContentY), maxPinY)
-    let targetScreenY = containerOriginY + targetContentY - scrollOffsetY
-    let deltaY = targetScreenY - rect.y
-    return deltaY.isFinite ? deltaY : 0.0
+    // Keep absolute virtual coordinates in Double until the viewport origin is subtracted.
+    let minY = pin.minContentY - scrollOffsetY
+    let maxY = max(minY, pin.maxContentY - scrollOffsetY - Double(max(rect.height, 0)))
+    let targetScreenY = containerOriginY + Float(min(max(Double(pin.pinTop), minY), maxY))
+    return targetScreenY.isFinite ? targetScreenY : nil
   }
 
   private func resolveScrollOriginY(

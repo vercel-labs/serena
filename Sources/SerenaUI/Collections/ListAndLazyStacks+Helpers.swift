@@ -264,7 +264,7 @@ internal enum LazyStackHelpers {
     }
     children = Self.finishRows(
       children, path: nodePath, controller: active, range: lo..<hi, data: cfg.data,
-      flow: cfg.autoMeasureRowHeights, session: session, horizontal: h
+      origin: origin, flow: cfg.autoMeasureRowHeights, session: session, horizontal: h
     )
     let fin = FinishSpec(controller: active, isHorizontal: h, onScroll: nil)
     return [Self.finish(nodePath, patch, children, fin, session)]

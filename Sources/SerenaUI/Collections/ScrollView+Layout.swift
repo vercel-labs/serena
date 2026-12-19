@@ -486,7 +486,7 @@ internal enum ScrollLayoutHelpers {
         scrollContainerID: node.descriptor.id,
         pinTop: pos,
         minContentY: 0,
-        maxContentY: max(cExt, vExt) + pos + len
+        maxContentY: Double(max(cExt, vExt)) + Double(pos) + Double(len)
       )
     var patch = StylePatch(role: .generic, label: "scroll-indicator", focusable: false)
     patch.layout.position = .absolute

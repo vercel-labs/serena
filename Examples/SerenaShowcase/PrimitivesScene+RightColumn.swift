@@ -180,9 +180,10 @@ struct PrimitivesMillionListCard: View {
 
   var body: some View {
     let palette = theme.palette
-    VStack(alignment: .leading, spacing: 6) {
+    let sections = model.stickyHeaders ? model.sections : []
+    VStack(alignment: .leading, spacing: 7) {
       HStack(alignment: .center, spacing: 6) {
-        Text("1M-Row Variable List")
+        Text("Variable-Height List")
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(palette.foreground)
@@ -191,22 +192,30 @@ struct PrimitivesMillionListCard: View {
         Text("1,000,000 rows")
           .font(theme.typography.mono)
           .fontSize(11)
-          .foregroundStyle(palette.accent)
+          .foregroundStyle(palette.foregroundMuted)
       }
       .fillCrossAxis()
+      // Align the list clip and the pinned header to a whole point below the canvas.
+      .frame(height: 20.5)
       List(
         count: PrimitivesSceneModel.totalRows,
         controller: model.listController,
-        sections: model.stickyHeaders ? model.sections : [],
-        spacing: 4,
+        sections: sections,
+        autoMeasureRowHeights: true,
         sectionHeader: { PrimitivesStickyHeaderView(section: $0, theme: theme) },
-        rowContent: { PrimitivesVariableRowView(index: $0, theme: theme) }
+        rowContent: { index in
+          let row = PrimitivesVariableRowView(index: index, theme: theme)
+          if let section = sections.first(where: { $0.startIndex == index }) {
+            // The section overlay starts at the top of its first measured row.
+            VStack(spacing: 0) { row.fillCrossAxis() }
+              .padding(.top, Float(section.headerHeight))
+          } else {
+            row
+          }
+        }
       )
       .fillCrossAxis()
-      .frame(height: Float(PrimitivesSceneModel.listViewportHeight))
-      .background(palette.surfaceSubtle)
-      .border(palette.border, width: 1)
-      .cornerRadius(theme.radii.sm)
+      .flexGrow(1)
       .id("primitives-million-list")
       .accessibilityLabel("1,000,000 Row Variable List")
     }
@@ -226,29 +235,22 @@ private struct PrimitivesStickyHeaderView: View {
   var body: some View {
     let info = PrimitivesSceneModel.sectionTitle(for: section.id)
     let palette = theme.palette
-    HStack(alignment: .center, spacing: 6) {
-      Text(info.badge)
-        .font(theme.typography.caption)
-        .fontWeight(.semiBold)
-        .foregroundStyle(palette.foregroundOnAccent)
-        .padding(horizontal: 5, vertical: 1)
-        .background(palette.accent)
-        .cornerRadius(3)
-        .flexShrink(0)
+    HStack(alignment: .center, spacing: 8) {
       Text(info.title)
         .lineLimit(1)
         .font(theme.typography.caption)
+        .fontSize(12)
         .fontWeight(.semiBold)
         .foregroundStyle(palette.foreground)
         .flexGrow(1)
-      Text("STICKY")
-        .font(theme.typography.caption)
-        .foregroundStyle(palette.accent)
+      Text(info.range)
+        .font(theme.typography.mono)
+        .fontSize(11)
+        .foregroundStyle(palette.foregroundMuted)
         .flexShrink(0)
     }
-    .padding(horizontal: 8, vertical: 3)
-    .background(palette.surfaceElevated)
-    .border(palette.borderStrong, width: 1)
+    .padding(top: 0, leading: 8, trailing: 20)
+    .background(palette.surfaceInteractive)
     .id("sticky-header-\(section.id)")
   }
 }
@@ -261,49 +263,41 @@ private struct PrimitivesVariableRowView: View {
     let meta = PrimitivesSceneModel.rowMetadata(at: index)
     let expanded = PrimitivesSceneModel.isExpandedRow(index)
     let palette = theme.palette
-    let fill = index.isMultiple(of: 2) ? palette.surface : palette.surfaceSubtle
-
-    VStack(alignment: .leading, spacing: 2, contentAlignment: .center) {
-      HStack(alignment: .center, spacing: 6) {
-        Text(meta.tag)
-          .lineLimit(1)
-          .font(theme.typography.caption)
-          .fontWeight(.semiBold)
-          .foregroundStyle(palette.accent)
-          .padding(horizontal: 4, vertical: 1)
-          .background(palette.accentSubtle)
-          .cornerRadius(3)
-          .flexShrink(0)
-        Text("#\(index)")
-          .lineLimit(1)
-          .font(theme.typography.mono)
-          .fontSize(11)
-          .foregroundStyle(palette.foregroundMuted)
-          .flexShrink(0)
+    let height =
+      expanded ? PrimitivesSceneModel.expandedRowHeight : PrimitivesSceneModel.compactRowHeight
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Text("#\(index)")
+        .lineLimit(1)
+        .font(theme.typography.mono)
+        .fontSize(11)
+        .foregroundStyle(palette.foregroundMuted)
+        .frame(width: 50)
+        .flexShrink(0)
+      Text(meta.tag)
+        .lineLimit(1)
+        .font(theme.typography.caption)
+        .fontWeight(.semiBold)
+        .foregroundStyle(palette.accent)
+        .frame(width: 24)
+        .flexShrink(0)
+      VStack(alignment: .leading, spacing: 1) {
         Text(meta.title)
           .lineLimit(1)
           .font(theme.typography.caption)
+          .fontSize(12)
           .foregroundStyle(palette.foreground)
-          .flexGrow(1)
-        Text(expanded ? "46pt" : "28pt")
-          .lineLimit(1)
-          .font(theme.typography.mono)
-          .fontSize(10)
-          .foregroundStyle(expanded ? palette.success : palette.foregroundSubtle)
-          .flexShrink(0)
+        if expanded {
+          Text(meta.detail)
+            .lineLimit(1)
+            .font(theme.typography.caption)
+            .foregroundStyle(palette.foregroundMuted)
+        }
       }
-      .fillCrossAxis()
-      if expanded {
-        Text(meta.detail)
-          .lineLimit(1)
-          .font(theme.typography.caption)
-          .foregroundStyle(palette.foregroundMuted)
-      }
+      .flexGrow(1)
     }
-    .padding(horizontal: 8, vertical: 3)
-    .background(fill)
-    .border(palette.border.scaledOpacity(by: 0.5), width: 1)
-    .cornerRadius(4)
+    .padding(top: 6, leading: 8, trailing: 20)
+    .frame(height: height)
+    .background(index.isMultiple(of: 2) ? palette.surface : palette.canvas)
     .id("p11-row-\(index)")
   }
 }

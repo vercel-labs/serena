@@ -11,16 +11,16 @@ public struct StickyPinSpec: BitwiseCopyable, Sendable, Equatable {
   /// Offset in logical points from the scroll container's visible top edge.
   public var pinTop: Float
   /// Section start Y in scroll-content space.
-  public var minContentY: Float
+  public var minContentY: Double
   /// Section end Y in scroll-content space.
-  public var maxContentY: Float
+  public var maxContentY: Double
 
   @inlinable
   public init(
     scrollContainerID: NodeID,
     pinTop: Float = 0,
-    minContentY: Float,
-    maxContentY: Float
+    minContentY: Double,
+    maxContentY: Double
   ) {
     let safeMin = minContentY.isFinite ? minContentY : 0
     self.scrollContainerID = scrollContainerID

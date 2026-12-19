@@ -145,13 +145,19 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     )
     LazyStackHelpers.connect(listID, active, false, spec.sections, active.rowIndex(for:), session)
     let bucket = session.scrollHost
+    // Absolute insets start inside the layout border. Scroll coordinates, including the
+    // sticky pin's bounds, start at the outer edge of the viewport.
+    let border = patch.layout.border.top
+    let topBorder = border.isFinite ? Double(max(0, border)) : 0
     let children = session.withIsolatedScrollChildEnvironment { s in
       var lowered = lowerRows(
-        spec, active, nodePath: nodePath, listID: listID, bucket: bucket, session: &s
+        spec, active, nodePath: nodePath, topBorder: topBorder, bucket: bucket, session: &s
       )
       if !spec.sections.isEmpty {
         lowered.append(
-          contentsOf: lowerSections(spec, active, nodePath: nodePath, session: &s))
+          contentsOf: lowerSections(
+            spec, active, nodePath: nodePath, topBorder: topBorder, session: &s
+          ))
       }
       return lowered
     }
@@ -173,11 +179,12 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     _ spec: IndexedSpec,
     _ controller: ListController,
     nodePath: StructuralPath,
-    listID: NodeID,
+    topBorder: Double,
     bucket: ScrollHostBucket,
     session: inout LoweringSession
   ) -> [LoweredNode] {
-    let scrollOffset = controller.currentOffset - controller.contentOrigin
+    let listID = nodePath.nodeID
+    let origin = controller.contentOrigin - topBorder - controller.currentOffset
     let lo = min(max(0, controller.materializedRange.lowerBound), spec.count)
     let hi = min(max(lo, controller.materializedRange.upperBound), spec.count)
     let listStyle = session.environment.listStyle
@@ -201,7 +208,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       }
       let rowHeight = controller.index.height(at: idx)
       let offset = pinned ? controller.index.offset(of: idx) : runningOffset
-      let top = Float(offset - scrollOffset)
+      let top = Float(offset + origin)
       if !pinned { runningOffset += rowHeight + rowSpacing }
       let insets = PositionInsets(top: top, right: 0, left: 0)
       let sz: (Dimension?, Dimension?) =
@@ -225,7 +232,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     }
     return LazyStackHelpers.finishRows(
       nodes, path: nodePath, controller: controller, range: lo..<hi, data: spec.data,
-      flow: spec.autoMeasureRowHeights, session: session
+      origin: origin, flow: spec.autoMeasureRowHeights, session: session
     )
   }
 
@@ -234,35 +241,31 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     _ spec: IndexedSpec,
     _ controller: ListController,
     nodePath: StructuralPath,
+    topBorder: Double,
     session: inout LoweringSession
   ) -> [LoweredNode] {
     let rowTotal = controller.count
     guard rowTotal > 0 && controller.viewportExtent > 0 else { return [] }
     let validSections = spec.sections.filter {
-      $0.headerHeight.isFinite && $0.headerHeight > 0 && $0.startIndex < rowTotal
+      $0.headerHeight > 0 && $0.rowCount > 0 && $0.startIndex < rowTotal
     }
-    guard !validSections.isEmpty else { return [] }
-    let spans = validSections.enumerated().map { idx, sec in
-      let sY = controller.index.offset(of: sec.startIndex)
-      let eIdx = min(sec.endIndex, rowTotal)
-      let eY = max(sY + sec.headerHeight, controller.index.offset(of: eIdx))
-      return StickySectionSpan(
-        sectionIndex: idx,
-        headerHeight: sec.headerHeight,
-        sectionStart: sY,
-        sectionEnd: eY
-      )
-    }
-    let offset = controller.scrollOffset
-    let sticky = StickySectionMath.activePinnedHeader(in: spans, scrollOffset: offset)
+    let window = controller.materializedRange
+    let offset = controller.currentOffset
+    let origin = controller.contentOrigin
     return validSections.enumerated().compactMap { idx, sec -> LoweredNode? in
-      let span = spans[idx]
-      let pinned = sticky?.sectionIndex == idx
-      guard
-        pinned
-          || (span.sectionEnd > offset && span.sectionStart < offset + controller.viewportExtent)
-      else { return nil }
-      let contentY = pinned ? (sticky?.pinnedOffset ?? span.sectionStart) : span.sectionStart
+      // Mount approaching headers with their rows so reversing within the overscan window
+      // never needs another lowering to push the preceding header back into view.
+      guard sec.rowRange.overlaps(window) else { return nil }
+      let span = StickySectionSpan(
+        sectionIndex: idx, headerHeight: sec.headerHeight,
+        sectionStart: origin + controller.index.offset(of: sec.startIndex),
+        sectionEnd: origin + controller.index.offset(of: min(sec.endIndex, rowTotal))
+      )
+      // Keep the layout origin close to the viewport even millions of rows into a section.
+      // The render actor applies the live residual motion using the same absolute bounds.
+      let contentY = StickySectionMath.resolvePinnedOffset(
+        span: span, scrollOffset: offset, pinInset: origin
+      ).pinnedOffset
       let hPath = nodePath.child(tag: 0x26, value: UInt64(bitPattern: Int64(idx)))
       let view: any View =
         spec.sectionHeaderBuilder?(sec)
@@ -270,11 +273,15 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       let lowered = session.withContainerDepth {
         $0.lowerView(view, path: hPath, overlayPatch: nil)
       }
-      let insets = PositionInsets(top: Float(contentY - offset), right: 0, left: 0)
+      let insets = PositionInsets(top: Float(contentY - offset - topBorder), right: 0, left: 0)
       let sz: (Dimension?, Dimension?) = (nil, .points(Float(sec.headerHeight)))
       let meta = (idx, validSections.count, SemanticRole.heading)
       var node = LazyStackHelpers.position(lowered, insets, sz, meta, hPath, session)
       node.descriptor.visual.zIndex = max(node.descriptor.visual.zIndex, 10)
+      node.descriptor.visual.stickyPin = StickyPinSpec(
+        scrollContainerID: nodePath.nodeID, pinTop: Float(origin),
+        minContentY: span.sectionStart, maxContentY: span.sectionEnd
+      )
       return node
     }
   }

@@ -199,7 +199,7 @@ extension SceneEncoder {
         rect: rectPx, opacity: 1.0, blendMode: .destinationIn, clip: GPUInstance.noClip)
     )
     frame.openedMaskLayer = true
-    let rawOffset = frame.parentContext.inheritedOffset + frame.ownOffset
+    let rawOffset = frame.subtreeOffset
     let maskOffset = SIMD2<Float>(
       rawOffset.x.isFinite ? rawOffset.x : 0.0,
       rawOffset.y.isFinite ? rawOffset.y : 0.0

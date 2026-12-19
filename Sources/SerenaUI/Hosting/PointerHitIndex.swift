@@ -57,15 +57,15 @@ internal struct PointerHitIndex {
   func filter(_ hits: [PickHit], tree: SemanticTree) -> [PickHit] {
     var result: [PickHit] = []
     result.reserveCapacity(hits.count)
-    var decoration: SemanticNodeID?
+    var occluder: SemanticNodeID?
     for hit in hits {
       let id = SemanticNodeID(hit.nodeID.rawValue)
       guard let node = tree.node(for: id) else { continue }
-      // A decoration on top of another control bubbles only to its actual ancestors,
-      // even when the painted hit stack also contains the occluded control.
-      if let decoration, !isAncestor(id, of: decoration) { continue }
+      // A decoration or pinned header covers its siblings. Keep its frontmost children
+      // and let events bubble to ancestors, including the enclosing scroll view.
+      if let occluder, !isAncestor(id, of: occluder) { continue }
       guard let route = routes[id] else { break }
-      if route.hidden { decoration = id }
+      if route.hidden || hit.isSticky { occluder = id }
       result.append(hit)
       // The panel and its backdrop are siblings. A hit inside the panel must not dismiss it.
       if node.isModalScope || (floatingScope != nil && route.parent == floatingScope) { break }

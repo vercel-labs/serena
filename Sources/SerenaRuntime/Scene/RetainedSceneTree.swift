@@ -32,13 +32,15 @@ internal final class RetainedSceneTree {
     liveWakeRegistry?.retain(payloadsByID.values.span)
   }
 
-  internal func hitEntries(viewport: SIMD2<Float>) -> [HitEntry] {
-    rebuildCommittedHitEntriesIfNeeded(viewport: viewport)
+  internal func hitEntries(viewport: SIMD2<Float>, scroll: ScrollCoordinator) -> [HitEntry] {
+    rebuildCommittedHitEntriesIfNeeded(viewport: viewport, scroll: scroll)
     return latestHitEntries
   }
 
-  internal func pick(at point: SIMD2<Float>, viewport: SIMD2<Float>) -> PickResult {
-    rebuildCommittedHitEntriesIfNeeded(viewport: viewport)
+  internal func pick(
+    at point: SIMD2<Float>, viewport: SIMD2<Float>, scroll: ScrollCoordinator
+  ) -> PickResult {
+    rebuildCommittedHitEntriesIfNeeded(viewport: viewport, scroll: scroll)
     guard point.x.isFinite && point.y.isFinite else {
       return PickResult(point: point, hits: [])
     }

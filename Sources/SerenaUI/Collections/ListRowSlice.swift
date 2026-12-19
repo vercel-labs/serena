@@ -19,6 +19,7 @@ extension LazyStackHelpers {
     controller: ListController,
     range: Range<Int>,
     data: ListRowSource?,
+    origin: Double,
     flow: Bool,
     session: LoweringSession,
     horizontal: Bool = false
@@ -46,10 +47,10 @@ extension LazyStackHelpers {
       )
     }
     guard flow, !nodes.isEmpty else { return nodes }
-    let origin = controller.index.offset(of: range.lowerBound) - controller.currentOffset
+    let top = controller.index.offset(of: range.lowerBound) + origin
     let style = CompactStyle(
       direction: .column, position: .absolute,
-      insets: PositionInsets(top: Float(origin + controller.contentOrigin), right: 0, left: 0),
+      insets: PositionInsets(top: Float(top), right: 0, left: 0),
       rowGap: Float(controller.index.spacing), flexShrink: 0
     )
     // Pinned endpoints are absolutely positioned siblings of the contiguous measured slice.

@@ -20,7 +20,8 @@ public struct PinnedScrollableViews: OptionSet, BitwiseCopyable, Sendable, Equat
   public static let sectionFooters = Self(rawValue: 1 << 1)
 }
 
-/// Virtualized section metadata for sectioned `List` layouts and sticky headers.
+/// A sticky header overlays the rows without changing their indexed scroll offsets.
+/// Reserve `headerHeight` in the first row's top padding and include it in measured heights.
 @frozen
 public struct ListSectionDescriptor: Sendable, Equatable, Hashable {
   public let id: String
@@ -238,10 +239,8 @@ public struct Section<Header: View, Content: View, Footer: View>: PrimitiveView,
   private func applyPin(to node: inout LoweredNode, scrollerID: NodeID, span: (Float, Float)) {
     node.descriptor.visual.zIndex = max(node.descriptor.visual.zIndex, 10)
     node.descriptor.visual.stickyPin = StickyPinSpec(
-      scrollContainerID: scrollerID,
-      pinTop: pinTop,
-      minContentY: span.0,
-      maxContentY: span.1
+      scrollContainerID: scrollerID, pinTop: pinTop,
+      minContentY: Double(span.0), maxContentY: Double(span.1)
     )
   }
 
@@ -379,8 +378,10 @@ internal enum StickySectionCursor {
       if let info = st.autoPinned[cid], var pin = kids[i].descriptor.visual.stickyPin,
         pin.scrollContainerID == scrollerID
       {
-        if !info.explicitMin { pin.minContentY = topY }
-        if !info.explicitMax { pin.maxContentY = max(pin.minContentY, topY + info.estHeight) }
+        if !info.explicitMin { pin.minContentY = Double(topY) }
+        if !info.explicitMax {
+          pin.maxContentY = max(pin.minContentY, Double(topY) + Double(info.estHeight))
+        }
         kids[i].descriptor.visual.stickyPin = pin
       }
       let extent =

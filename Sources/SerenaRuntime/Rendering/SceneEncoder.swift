@@ -207,7 +207,7 @@ internal final class SceneEncoder {
       return nil
     }
     let ownOffset = Self.resolvedOwnOffset(visual: payload.visual, presented: presented)
-    let (rect, stickyDeltaY) = resolveSubtreeRect(
+    let (rect, subtreeOffset) = resolveSubtreeRect(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene,
       context: context, ownOffset: ownOffset, scrollOrigins: state.scrollOrigins,
       scroll: scroll, sceneTree: sceneTree
@@ -244,7 +244,7 @@ internal final class SceneEncoder {
     payload.sampleCanvas(progress: presented.contentTransitionProgress)
     let frame = emitAndBuildFrame(
       nodeID: nodeID, payload: payload, presented: presented, fromMotionScene: fromMotionScene,
-      rect: rect, stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: effectiveContext,
+      rect: rect, subtreeOffset: subtreeOffset, context: effectiveContext,
       transformInfo: transformInfo, opacity: opacity, canPaint: canPaint,
       isNodeExiting: isNodeExiting, allowsHitTesting: effectiveAllowsHitTesting,
       isEnteringInteractive: isEnteringInteractive, depth: depth,
@@ -260,8 +260,7 @@ internal final class SceneEncoder {
     presented: PresentedNode,
     fromMotionScene: Bool,
     rect: LayoutRect,
-    stickyDeltaY: Float,
-    ownOffset: SIMD2<Float>,
+    subtreeOffset: SIMD2<Float>,
     context: EmitContext,
     transformInfo: NodeTransformInfo,
     opacity: Float,
@@ -303,7 +302,7 @@ internal final class SceneEncoder {
     }
     var frame = buildEmitFrame(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene, rect: rect,
-      stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: context,
+      subtreeOffset: subtreeOffset, context: context,
       transformInfo: transformInfo, clipState: clipState, drawOpacity: drawOpacity * (fade ?? 1),
       canPaint: canPaint, isNodeExiting: isNodeExiting,
       allowsHitTesting: allowsHitTesting, openedLayer: openedLayer,
@@ -409,8 +408,7 @@ extension SceneEncoder {
     presented: PresentedNode,
     fromMotionScene: Bool,
     rect: LayoutRect,
-    stickyDeltaY: Float,
-    ownOffset: SIMD2<Float>,
+    subtreeOffset: SIMD2<Float>,
     context: EmitContext,
     transformInfo: NodeTransformInfo,
     clipState: NodeClipState,
@@ -427,7 +425,6 @@ extension SceneEncoder {
   ) -> EmitFrame {
     let nodeID = payload.nodeID
     state.activePath.insert(nodeID)
-    let combinedOwnOffset = SIMD2(ownOffset.x, ownOffset.y + stickyDeltaY)
     let nextLayerScopeID: UInt64
     if openedLayer {
       state.nextLayerScopeID &+= 1
@@ -437,7 +434,7 @@ extension SceneEncoder {
     }
     let childContext = Self.makeChildContext(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene,
-      parentContext: context, transformInfo: transformInfo, ownOffset: combinedOwnOffset,
+      parentContext: context, transformInfo: transformInfo, subtreeOffset: subtreeOffset,
       clipState: clipState, drawOpacity: drawOpacity, layerScopeID: nextLayerScopeID,
       isNodeExiting: isNodeExiting, allowsHitTesting: allowsHitTesting, scroll: scroll
     )
@@ -453,7 +450,7 @@ extension SceneEncoder {
     }
     return EmitFrame(
       payload: payload, rect: rect, parentContext: context, childContext: childContext,
-      transformInfo: transformInfo, ownOffset: combinedOwnOffset, clipState: clipState,
+      transformInfo: transformInfo, subtreeOffset: subtreeOffset, clipState: clipState,
       drawOpacity: drawOpacity, canPaint: canPaint, isNodeExiting: isNodeExiting,
       openedLayer: openedLayer, pushedScrollOrigin: isScrollContainer, depth: depth,
       childIDs: childIDs

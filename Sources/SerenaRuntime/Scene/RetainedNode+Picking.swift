@@ -13,6 +13,7 @@ package struct HitEntry: Sendable, Equatable {
   package var provenance: SourceProvenance
   package var transform: HitTransform
   package var ancestorClips: [HitClip]
+  internal let isSticky: Bool
 
   package init(
     nodeID: NodeID,
@@ -24,7 +25,8 @@ package struct HitEntry: Sendable, Equatable {
     instanceRange: Range<Int>,
     provenance: SourceProvenance,
     transform: HitTransform = .identity,
-    ancestorClips: [HitClip] = []
+    ancestorClips: [HitClip] = [],
+    isSticky: Bool = false
   ) {
     self.nodeID = nodeID
     self.key = key
@@ -36,6 +38,7 @@ package struct HitEntry: Sendable, Equatable {
     self.provenance = provenance
     self.transform = transform
     self.ancestorClips = ancestorClips
+    self.isSticky = isSticky
   }
 
   /// Returns `true` when `point` (in viewport logical points) falls within this node's
@@ -97,7 +100,11 @@ package struct PickHit: Sendable, Equatable {
   package let rect: LayoutRect
   package let transform: HitTransform
 
+  /// A hit-testable pin covers the scrolled content behind it.
+  package let isSticky: Bool
+
   package init(_ entry: HitEntry) {
+    isSticky = entry.isSticky
     nodeID = entry.nodeID
     key = entry.key
     role = entry.role

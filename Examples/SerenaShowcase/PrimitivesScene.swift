@@ -6,8 +6,9 @@ import Serena
 @Observable
 final class PrimitivesSceneModel {
   static let totalRows = 1_000_000
-  static let listViewportHeight = 204.0
-  static let stickyHeaderHeight = 24.0
+  static let stickyHeaderHeight = 28.0
+  static let compactRowHeight: Float = 30
+  static let expandedRowHeight: Float = 48
   static let initialFocusRow = 250_042
 
   var renderMode = "GPU"
@@ -57,16 +58,10 @@ final class PrimitivesSceneModel {
       ),
     ]
 
-    let controller = ListController(
-      count: Self.totalRows,
-      estimatedRowHeight: 34.0,
-      spacing: 4.0,
-      viewportExtent: Self.listViewportHeight,
-      overscan: 4
-    )
-    Self.seedVariableHeights(into: controller)
-    let rowOffset = controller.resolveTargetOffset(rowIndex: Self.initialFocusRow)
-    controller.updateScrollOffset(max(0.0, rowOffset - (Self.stickyHeaderHeight + 4.0)))
+    // Each group of three has two compact rows and one expanded row.
+    let meanHeight = (2 * Self.compactRowHeight + Self.expandedRowHeight) / 3
+    let controller = ListController(count: Self.totalRows, estimatedRowHeight: Double(meanHeight))
+    controller.scrollTo(rowIndex: Self.initialFocusRow, offset: -Self.stickyHeaderHeight)
     self.listController = controller
   }
 
@@ -74,12 +69,12 @@ final class PrimitivesSceneModel {
     index % 3 == 1
   }
 
-  nonisolated static func sectionTitle(for sectionID: String) -> (badge: String, title: String) {
+  nonisolated static func sectionTitle(for sectionID: String) -> (title: String, range: String) {
     switch sectionID {
-    case "sec-telemetry": ("SEC 1", "Telemetry Stream (0 - 250k)")
-    case "sec-gpu": ("SEC 2", "GPU Pipeline Stream (250k - 500k)")
-    case "sec-layout": ("SEC 3", "Layout Solver Stream (500k - 750k)")
-    default: ("SEC 4", "Motion Spring Stream (750k - 1M)")
+    case "sec-telemetry": ("Telemetry", "0–249,999")
+    case "sec-gpu": ("GPU Pipeline", "250,000–499,999")
+    case "sec-layout": ("Layout Solver", "500,000–749,999")
+    default: ("Motion Springs", "750,000–999,999")
     }
   }
 
@@ -102,17 +97,6 @@ final class PrimitivesSceneModel {
     ]
     let slot = abs(index) % tags.count
     return (tags[slot], titles[slot], details[slot])
-  }
-
-  private static func seedVariableHeights(into controller: ListController) {
-    for sample in 0..<32 {
-      let row = (sample * 31_193) % Self.totalRows
-      controller.reportMeasuredHeight(at: row, height: Self.isExpandedRow(row) ? 46.0 : 28.0)
-    }
-    for row in (Self.initialFocusRow - 6)...(Self.initialFocusRow + 16) {
-      let height = Self.isExpandedRow(row) ? 46.0 : 28.0
-      controller.reportMeasuredHeight(at: row, height: height)
-    }
   }
 }
 

@@ -54,7 +54,7 @@ internal struct EmitFrame {
   let parentContext: EmitContext
   let childContext: EmitContext
   let transformInfo: NodeTransformInfo
-  let ownOffset: SIMD2<Float>
+  let subtreeOffset: SIMD2<Float>
   let clipState: NodeClipState
   let drawOpacity: Float
   let canPaint: Bool
@@ -100,7 +100,7 @@ extension SceneEncoder {
     scrollOrigins: [(id: NodeID, originY: Float)],
     scroll: ScrollCoordinator,
     sceneTree: RetainedSceneTree
-  ) -> (rect: LayoutRect, stickyDeltaY: Float) {
+  ) -> (rect: LayoutRect, subtreeOffset: SIMD2<Float>) {
     let baseOffset =
       fromMotionScene
       ? context.inheritedOffset : (context.inheritedOffset + context.ancestorExitDelta)
@@ -109,11 +109,17 @@ extension SceneEncoder {
     let nextY = rect.y + baseOffset.y + ownOffset.y
     rect.x = nextX.isFinite ? nextX : rect.x
     rect.y = nextY.isFinite ? nextY : rect.y
-    let stickyDeltaY = scroll.resolveStickyDeltaY(
+    var subtreeOffset = context.inheritedOffset + ownOffset
+    if let pinnedY = scroll.resolveStickyY(
       for: payload, rect: rect, scrollOrigins: scrollOrigins, sceneTree: sceneTree
-    )
-    rect.y += stickyDeltaY
-    return (rect, stickyDeltaY)
+    ) {
+      // A large thumb jump can move the entire slice millions of points in one frame.
+      // Position descendants directly from the pin, preserving their subpixel offsets.
+      rect.y = pinnedY
+      subtreeOffset.y = pinnedY - presented.rect.y
+      if !fromMotionScene { subtreeOffset.y -= context.ancestorExitDelta.y }
+    }
+    return (rect, subtreeOffset)
   }
 
   internal static func resolvedOwnOffset(
@@ -194,7 +200,7 @@ extension SceneEncoder {
     fromMotionScene: Bool,
     parentContext: EmitContext,
     transformInfo: NodeTransformInfo,
-    ownOffset: SIMD2<Float>,
+    subtreeOffset: SIMD2<Float>,
     clipState: NodeClipState,
     drawOpacity: Float,
     layerScopeID: UInt64,
@@ -214,8 +220,7 @@ extension SceneEncoder {
       )
       : .zero
     let scrollOffset = scroll.childScrollOffset(for: payload.nodeID)
-    let rawInheritedOffset =
-      parentContext.inheritedOffset + ownOffset + enteringTransDelta - scrollOffset
+    let rawInheritedOffset = subtreeOffset + enteringTransDelta - scrollOffset
     let nextInheritedOffset = SIMD2<Float>(
       rawInheritedOffset.x.isFinite ? rawInheritedOffset.x : 0.0,
       rawInheritedOffset.y.isFinite ? rawInheritedOffset.y : 0.0
@@ -299,7 +304,8 @@ extension SceneEncoder {
       HitEntry(
         nodeID: payload.nodeID, key: payload.key, role: payload.role, label: payload.label,
         rect: rect, clipRect: clipPt, instanceRange: instanceRange,
-        provenance: payload.provenance, transform: transform, ancestorClips: ancestorClips
+        provenance: payload.provenance, transform: transform, ancestorClips: ancestorClips,
+        isSticky: payload.visual.stickyPin != nil
       )
     )
   }
