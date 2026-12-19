@@ -433,6 +433,11 @@ package struct ActionRecord {
     set { ensureExtras().helpTooltip = newValue }
   }
 
+  internal var segmentGroupID: NodeID? {
+    get { interactionExtras?.segmentGroupID }
+    set { ensureExtras().segmentGroupID = newValue }
+  }
+
   internal var onMenuHighlight: (@AppActor (Bool) -> Void)? {
     get { interactionExtras?.onMenuHighlight }
     set { ensureExtras().onMenuHighlight = newValue }

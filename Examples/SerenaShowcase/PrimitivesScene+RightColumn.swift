@@ -2,77 +2,57 @@ import Serena
 
 struct PrimitivesShapesCard: View {
   let theme: Theme
+  @Environment(\.viewportSize) private var viewport
 
   var body: some View {
+    let palette = theme.palette
+    let compact = viewport.x < 320
     VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .center, spacing: 6) {
-        Text("GPU Vector Shapes")
-          .font(theme.typography.callout)
-          .fontWeight(.semiBold)
-          .foregroundStyle(theme.palette.foreground)
-          .accessibilityRole(.heading)
-        Spacer()
-        Text("5 Analytic SDFs")
-          .font(theme.typography.caption)
-          .foregroundStyle(theme.palette.foregroundMuted)
+      Text("Shapes")
+        .font(theme.typography.callout)
+        .fontWeight(.semiBold)
+        .foregroundStyle(palette.foreground)
+        .accessibilityRole(.heading)
+        .frame(height: 20)
+      GridView(columns: Array(repeating: .fr(1), count: 5), rows: [.fr(1)]) {
+        sample("Rect") {
+          Rectangle().fill(palette.accent).frame(width: 38, height: 26)
+        }
+        sample(compact ? "Round" : "Rounded") {
+          RoundedRectangle(cornerRadius: 6)
+            .fill(palette.success)
+            .frame(width: 38, height: 26)
+        }
+        sample("Squircle") {
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(palette.warning)
+            .frame(width: 30, height: 26)
+        }
+        sample("Circle") {
+          Circle().fill(palette.danger).frame(width: 26, height: 26)
+        }
+        sample(compact ? "Pill" : "Capsule") {
+          Capsule().fill(palette.accentHover).frame(width: 46, height: 26)
+        }
       }
       .fillCrossAxis()
-      PrimitivesShapesRow(theme: theme)
-        .fillCrossAxis()
+      .frame(height: 48)
     }
     .padding(10)
-    .background(theme.palette.surface)
-    .border(theme.palette.border, width: 1)
+    .background(palette.surface)
+    .border(palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-shapes-card")
   }
-}
 
-private struct PrimitivesShapesRow: View {
-  let theme: Theme
-
-  var body: some View {
-    let rim = theme.palette.borderStrong
-    HStack(minimumSpacing: 6) {
-      VStack(alignment: .center, spacing: 3) {
-        Rectangle()
-          .fill(theme.palette.accent)
-          .stroke(rim, lineWidth: 1)
-          .frame(width: 44, height: 26)
-        Text("Rect").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
-      }
-      VStack(alignment: .center, spacing: 3) {
-        RoundedRectangle(cornerRadius: 8)
-          .fill(theme.palette.success)
-          .stroke(rim, lineWidth: 1)
-          .frame(width: 44, height: 26)
-        Text("Round").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
-      }
-      VStack(alignment: .center, spacing: 3) {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .fill(theme.palette.warning)
-          .stroke(rim, lineWidth: 1)
-          .frame(width: 44, height: 26)
-        Text("Squircle")
-          .font(theme.typography.caption)
-          .foregroundStyle(theme.palette.foregroundMuted)
-      }
-      VStack(alignment: .center, spacing: 3) {
-        Circle()
-          .fill(theme.palette.danger)
-          .stroke(rim, lineWidth: 1.5)
-          .frame(width: 28, height: 28)
-        Text("Circle").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
-      }
-      VStack(alignment: .center, spacing: 3) {
-        Capsule()
-          .fill(theme.palette.accentHover)
-          .stroke(rim, lineWidth: 1)
-          .frame(width: 54, height: 24)
-        Text("Capsule")
-          .font(theme.typography.caption)
-          .foregroundStyle(theme.palette.foregroundMuted)
-      }
+  @AppActor
+  private func sample(_ name: String, @ViewBuilder shape: () -> some View) -> some View {
+    VStack(alignment: .center, spacing: 4) {
+      shape()
+      Text(name)
+        .lineLimit(1)
+        .font(theme.typography.caption)
+        .foregroundStyle(theme.palette.foregroundMuted)
     }
   }
 }
@@ -80,28 +60,47 @@ private struct PrimitivesShapesRow: View {
 struct PrimitivesCanvasCard: View {
   let model: PrimitivesSceneModel
   let theme: Theme
+  @Environment(\.viewportSize) private var viewport
 
   var body: some View {
-    let exposureScale = Float(min(max(model.exposure / 100.0, 0.35), 1.0))
     let palette = theme.palette
-
+    let values = model.samples
+    let style = model.chartStyle
+    let peak = values.indices.max { values[$0] < values[$1] }
+    let peakValue = peak.map { values[$0] } ?? 0
+    let peakLabel = "Peak \(Int((peakValue * 100).rounded()))%"
+    let highlighted = model.highlightPeak && peakValue > 0 ? peak : nil
+    let height = min(210, max(110, 110 + ((viewport.y - 600) * 0.25).rounded()))
     VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .center, spacing: 6) {
-        Text("Canvas Telemetry")
+      HStack(alignment: .center) {
+        Text("Signal")
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(palette.foreground)
           .accessibilityRole(.heading)
         Spacer()
-        Text("Bars • Sparkline • Peak")
-          .font(theme.typography.caption)
-          .foregroundStyle(palette.foregroundMuted)
+        if model.highlightPeak {
+          Label(spacing: 6) {
+            Text(peakLabel)
+              .font(theme.typography.caption)
+              .foregroundStyle(palette.foregroundMuted)
+          } icon: {
+            ProgressView(value: peakValue)
+              .progressViewStyle(.circular)
+              .controlSize(.mini)
+          }
+          .id("primitives-peak")
+        }
       }
       .fillCrossAxis()
-      Canvas { ctx, size in
-        Self.drawTelemetryChart(ctx: &ctx, size: size, scale: exposureScale, palette: palette)
+      .frame(height: 20)
+      Canvas { context, size in
+        Self.draw(
+          &context, size: size, values: values, style: style, peak: highlighted, palette: palette
+        )
       }
-      .frame(width: .percent(1.0), height: .points(112))
+      .frame(width: .percent(1), height: .points(height))
+      .accessibilityLabel("Signal, \(values.count) samples, \(peakLabel)")
       .id("primitives-canvas")
     }
     .padding(10)
@@ -111,66 +110,54 @@ struct PrimitivesCanvasCard: View {
     .id("primitives-canvas-card")
   }
 
-  private static func drawTelemetryChart(
-    ctx: inout GraphicsContext,
+  private static func draw(
+    _ context: inout GraphicsContext,
     size: SIMD2<Float>,
-    scale: Float,
+    values: [Float],
+    style: PrimitivesSceneModel.ChartStyle,
+    peak: Int?,
     palette: Palette
   ) {
-    let w = size.x
-    let h = size.y
-    guard w > 32 && h > 32 else { return }
-
-    ctx.fillRect(.zero, size: size, color: palette.surfaceSubtle, cornerRadius: 6)
-    ctx.strokeRect(.zero, size: size, color: palette.border, lineWidth: 1, cornerRadius: 6)
-
-    let padX: Float = 14
-    let padTop: Float = 20
-    let padBottom: Float = 12
-    let chartW = w - padX * 2
-    let chartH = h - padTop - padBottom
-    let baselineY = h - padBottom
-
-    let gridColor = palette.border.scaledOpacity(by: 0.55)
-    for step in 1...3 {
-      let y = baselineY - chartH * (Float(step) / 4.0)
-      ctx.strokeLine(from: SIMD2(padX, y), to: SIMD2(w - padX, y), width: 1, color: gridColor)
+    guard size.x > 32 && size.y > 32 && !values.isEmpty else { return }
+    let baseline = size.y - 7
+    let height = size.y - 14
+    let spacing = size.x / Float(values.count)
+    let width = min(48, spacing * 0.62)
+    for step in 0...4 {
+      let y = baseline - height * Float(step) / 4
+      context.fillRect(
+        [0, y], size: [size.x, 1], color: palette.border.scaledOpacity(by: 0.55))
     }
 
-    let rawSamples: [Float] = [0.34, 0.52, 0.44, 0.68, 0.58, 0.86, 0.96, 0.74, 0.62, 0.81]
-    let count = rawSamples.count
-    let slotW = chartW / Float(count)
-    let barW = max(slotW * 0.56, 8)
-    let peakIndex = 6
-    var points: [SIMD2<Float>] = []
-    points.reserveCapacity(count)
-
-    for (idx, sample) in rawSamples.enumerated() {
-      let norm = min(max(sample * (0.65 + 0.35 * scale), 0.12), 0.96)
-      let barH = chartH * norm
-      let x = padX + Float(idx) * slotW + (slotW - barW) * 0.5
-      let y = baselineY - barH
-      let barColor = idx == peakIndex ? palette.success : palette.accent.scaledOpacity(by: 0.78)
-      ctx.fillRect(SIMD2(x, y), size: SIMD2(barW, barH), color: barColor, cornerRadius: 3)
-      points.append(SIMD2(x + barW * 0.5, max(padTop * 0.75, y - 5)))
+    let points = values.enumerated().map { index, value in
+      SIMD2((Float(index) + 0.5) * spacing, baseline - height * value)
     }
-
-    for idx in 1..<points.count {
-      ctx.strokeLine(from: points[idx - 1], to: points[idx], width: 2.0, color: palette.warning)
+    if style != .line {
+      let bar = palette.accent.scaledOpacity(by: style == .bars ? 0.54 : 0.28)
+      for (index, point) in points.enumerated() where point.y < baseline {
+        let barHeight = baseline - point.y
+        context.fillRect(
+          [point.x - width * 0.5, point.y],
+          size: [width, barHeight],
+          color: index == peak ? palette.accent : bar,
+          cornerRadius: min(3, barHeight * 0.5)
+        )
+      }
     }
-    for (idx, pt) in points.enumerated() {
-      let dotColor = idx == peakIndex ? palette.danger : palette.warning
-      ctx.fillCircle(center: pt, radius: idx == peakIndex ? 3.5 : 2.5, color: dotColor)
+    if style != .bars {
+      for index in 1..<points.count {
+        context.strokeLine(
+          from: points[index - 1], to: points[index], width: 2, color: palette.accent)
+      }
+      for (index, point) in points.enumerated() {
+        let radius: Float = index == peak ? 5 : 3
+        context.fillCircle(center: point, radius: radius + 1, color: palette.surface)
+        context.fillCircle(center: point, radius: radius, color: palette.accent)
+        if index == peak {
+          context.fillCircle(center: point, radius: 2, color: palette.surface)
+        }
+      }
     }
-
-    let peak = points[peakIndex]
-    let tipY = max(5.0, peak.y - 5.0)
-    ctx.fillTriangle(
-      SIMD2(peak.x, tipY),
-      SIMD2(peak.x - 5.5, max(2.0, tipY - 8.0)),
-      SIMD2(peak.x + 5.5, max(2.0, tipY - 8.0)),
-      color: palette.danger
-    )
   }
 }
 
@@ -195,8 +182,7 @@ struct PrimitivesMillionListCard: View {
           .foregroundStyle(palette.foregroundMuted)
       }
       .fillCrossAxis()
-      // Align the list clip and the pinned header to a whole point below the canvas.
-      .frame(height: 20.5)
+      .frame(height: 21)
       List(
         count: PrimitivesSceneModel.totalRows,
         controller: model.listController,

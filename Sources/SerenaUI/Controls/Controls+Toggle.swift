@@ -218,42 +218,13 @@ extension Toggle {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let controlSize = session.environment.controlSize
-    let s: Float =
-      switch controlSize {
-      case .mini: 14
-      case .small: 16
-      case .regular: 18
-      case .large: 22
-      }
-    let fillColor: Color =
-      currentOn
-      ? (disabled ? theme.palette.foregroundSubtle : theme.palette.accent)
-      : (disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
-    var prims: [CanvasPrimitive] = [
-      .rect(
-        origin: .zero,
-        size: SIMD2(s, s),
-        fill: fillColor,
-        borderColor: currentOn ? fillColor : theme.palette.borderStrong,
-        borderWidth: 1.5,
-        cornerRadii: SIMD4(repeating: 4)
-      )
-    ]
-    if currentOn {
-      let sw = max(s * 0.12, 1.8)
-      let p1 = SIMD2(s * 0.43, s * 0.72)
-      let fg = theme.palette.foregroundOnAccent
-      prims.append(.line(from: SIMD2(s * 0.24, s * 0.52), to: p1, width: sw, color: fg))
-      prims.append(.line(from: p1, to: SIMD2(s * 0.78, s * 0.30), width: sw, color: fg))
-    }
+    let s = session.environment.controlSize.choiceDiameter
     let binding = self.isOn
     var base = StylePatch()
     base.layout.display = .flex
     base.layout.direction = .row
     base.layout.alignItems = .center
-    base.layout.columnGap = theme.spacing.sm
-    base.layout.rowGap = theme.spacing.sm
+    base.layout.columnGap = 5
     base.role = .checkbox
     base.label = inferredLabel
     base.value = currentOn ? "checked" : "unchecked"
@@ -264,11 +235,30 @@ extension Toggle {
     if let overlayPatch { base.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: base.id)
 
+    let fill = theme.choiceFill(
+      selected: currentOn, pressed: !disabled && session.pressedNodeID == nodePath.nodeID,
+      tint: session.environment.tintColor
+    )
+    var prims: [CanvasPrimitive] = [
+      .rect(
+        origin: .zero, size: SIMD2(s, s), fill: fill,
+        cornerRadii: SIMD4(repeating: s * 0.3125)
+      )
+    ]
+    if currentOn {
+      let width = s * 0.14
+      let joint = SIMD2(s * 0.42, s * 0.70)
+      let mark = theme.controlMark
+      prims.append(.line(from: SIMD2(s * 0.25, s * 0.51), to: joint, width: width, color: mark))
+      prims.append(.line(from: joint, to: SIMD2(s * 0.74, s * 0.28), width: width, color: mark))
+    }
     var boxPatch = StylePatch(role: .generic)
     boxPatch.layout.width = .points(s)
     boxPatch.layout.height = .points(s)
     boxPatch.layout.flexShrink = 0
+    boxPatch.visual.cornerRadius = s * 0.3125
     boxPatch.visual.canvasPrimitives = prims
+    boxPatch.visual.opacity = disabled ? 0.45 : 1
     var children = [
       session.makeLeafNode(
         path: nodePath.child(0), patch: boxPatch, text: nil, provenance: provenance
@@ -276,11 +266,10 @@ extension Toggle {
     ]
     let fg = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
     appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
-    return [
-      session.makeContainerNode(
-        path: nodePath, patch: base, provenance: provenance, children: children
-      )
-    ]
+    var node = session.makeContainerNode(
+      path: nodePath, patch: base, provenance: provenance, children: children)
+    node.moveControlFocus(toChild: 0, in: session.environment)
+    return [node]
   }
 
   @AppActor

@@ -157,10 +157,6 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
   internal let selection: Binding<Value>
   internal let axis: ControlAxis
   internal let spacing: Float?
-  @Environment(\.theme) private var theme
-  @Environment(\.isEnabled) private var isEnabled
-  @Environment(\.controlSize) private var controlSize
-
   public init(
     _ title: String? = nil,
     options: [RadioOption<Value>],
@@ -177,87 +173,14 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
 
   @AppActor
   public var body: some View {
-    let disabled = !isEnabled
-    let gap = spacing ?? (axis == .vertical ? theme.spacing.sm : theme.spacing.md)
-    let diameter: Float =
-      switch controlSize {
-      case .mini: 14
-      case .small: 16
-      case .regular: 18
-      case .large: 22
-      }
-    let current = selection.wrappedValue
-    let opts = options
-    let sel = selection
-    return VStack(alignment: .leading, spacing: gap) {
-      if let title {
-        Text(title)
-          .font(theme.typography.callout)
-          .foregroundStyle(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
-      }
-      ForEach(Array(opts.enumerated()), id: \.offset) { pair in
-        Self.optionRow(
-          option: pair.element,
-          index: pair.offset,
-          diameter: diameter,
-          isSelected: pair.element.value == current,
-          isDisabled: disabled || pair.element.isDisabled,
-          options: opts,
-          selection: sel,
-          theme: theme
+    ChoiceGroup(
+      title: title, selection: selection,
+      options: options.map {
+        ResolvedPickerOption(
+          value: $0.value, labelView: nil, textLabel: $0.label, isDisabled: $0.isDisabled
         )
-      }
-    }
-    .controlSemantics(role: .group, label: title, disabled: disabled)
-    .updatingStyle { patch in
-      guard axis == .horizontal else { return }
-      patch.layout.direction = .row
-      patch.layout.alignItems = .center
-      patch.assigned.formUnion([.direction, .alignItems])
-    }
-  }
-
-  @AppActor
-  private static func optionRow(
-    option: RadioOption<Value>,
-    index: Int,
-    diameter: Float,
-    isSelected: Bool,
-    isDisabled: Bool,
-    options: [RadioOption<Value>],
-    selection: Binding<Value>,
-    theme: Theme
-  ) -> some View {
-    let r = diameter * 0.5
-    let center = SIMD2<Float>(r, r)
-    let activeColor = isDisabled ? theme.palette.foregroundSubtle : theme.palette.accent
-    var prims: [CanvasPrimitive] = [
-      .circle(
-        center: center,
-        radius: max(r - 1, 1),
-        fill: isDisabled ? theme.palette.surfaceSubtle : theme.palette.surface,
-        borderColor: isSelected ? activeColor : theme.palette.borderStrong,
-        borderWidth: isSelected ? 2.0 : 1.5
-      )
-    ]
-    if isSelected { prims.append(.circle(center: center, radius: r * 0.44, fill: activeColor)) }
-    return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      Box().frame(width: diameter, height: diameter).flexShrink(0).canvasPrimitives(prims)
-      Text(option.label).foregroundStyle(
-        isDisabled ? theme.palette.foregroundSubtle : theme.palette.foreground
-      )
-    }
-    .optionSemantics(
-      role: .radio,
-      label: option.label,
-      selected: isSelected,
-      disabled: isDisabled,
-      index: index,
-      count: options.count,
-      onPress: { selection.wrappedValue = option.value },
-      onKeyDown: { key in
-        Self.handleNavigationKey(key, fallbackIndex: index, options: options, selection: selection)
-      }
+      },
+      segmented: false, axis: axis, spacing: spacing
     )
   }
 
@@ -266,22 +189,37 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
     _ key: KeyEvent,
     fallbackIndex: Int,
     options: [RadioOption<Value>],
-    selection: Binding<Value>
+    selection: Binding<Value>,
+    focus: FocusState<Int?>.Binding? = nil,
+    rightToLeft: Bool = false
   ) -> Bool {
-    let delta: Int
-    switch key.code {
-    case .arrowDown, .arrowRight: delta = 1
-    case .arrowUp, .arrowLeft: delta = -1
-    default: return false
-    }
     let count = options.count
     guard count > 0 else { return false }
     let current = selection.wrappedValue
-    let start = options.firstIndex { $0.value == current } ?? fallbackIndex
+    var start = options.firstIndex { $0.value == current && !$0.isDisabled } ?? fallbackIndex
+    let delta: Int
+    switch key.code {
+    case .space, .enter, .numpadEnter:
+      // Arrow input can select a different option before the next commit updates
+      // the focused action. That option is already selected.
+      return focus != nil && start != fallbackIndex
+    case .arrowDown: delta = 1
+    case .arrowUp: delta = -1
+    case .arrowRight: delta = rightToLeft ? -1 : 1
+    case .arrowLeft: delta = rightToLeft ? 1 : -1
+    case .home where focus != nil:
+      start = -1
+      delta = 1
+    case .end where focus != nil:
+      start = count
+      delta = -1
+    default: return false
+    }
     for step in 1...count {
       let idx = ((start + delta * step) % count + count) % count
       if !options[idx].isDisabled {
-        selection.wrappedValue = options[idx].value
+        focus?.store.value = idx
+        if current != options[idx].value { selection.wrappedValue = options[idx].value }
         return true
       }
     }
@@ -425,21 +363,17 @@ public struct Picker<
         path: path,
         overlayPatch: overlayPatch
       )
-    case .segmented:
+    case .segmented, .radioGroup:
       return session.lowerView(
-        segmentedView(options: resolved, disabled: disabled, theme: theme),
-        path: path,
-        overlayPatch: overlayPatch
+        ChoiceGroup(
+          title: title, selection: selection, options: resolved,
+          segmented: style.builtInKind == .segmented, axis: .vertical, spacing: nil
+        ),
+        path: path, overlayPatch: overlayPatch
       )
     case .inline:
       return session.lowerView(
         inlineView(options: resolved, disabled: disabled, theme: theme),
-        path: path,
-        overlayPatch: overlayPatch
-      )
-    case .radioGroup:
-      return session.lowerView(
-        radioGroupView(options: resolved, disabled: disabled, theme: theme),
         path: path,
         overlayPatch: overlayPatch
       )

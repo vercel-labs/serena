@@ -20,7 +20,6 @@ extension PointerArena {
     markNeedsPresent: () -> Void
   ) async {
     let (result, presented, activeHits) = pick
-
     switch pointer.phase {
     case .down:
       if pointer.button == .secondary,
@@ -450,7 +449,6 @@ extension PointerArena {
       session: session, timestamp: timestamp
     )
     guard !swiped else { return }
-
     textSelection.endEditableDragIfPrimary(button)
     textSelection.handleReadOnlyAndLinkPointerUp(
       pointer, hits: activeHits, actions: tables.actionsByNodeID,
@@ -466,15 +464,21 @@ extension PointerArena {
     var clickedMultiTapNode: NodeID?
     effects.forEachEffect { effect in
       guard !suppressChildPress,
-        case .clicked(let nodeID, _, let clickedButton) = effect,
-        clickedButton == .primary,
-        activeHits.contains(where: { $0.nodeID == nodeID }),
+        case .clicked(let origin, _, .primary) = effect,
+        // Repeating controls activate on down, independently of gesture arbitration.
+        tables.actionsByNodeID[origin]?.inputHandlers.repeatsPress != true,
+        let nodeID = releaseTarget(from: origin, hits: activeHits, tables: tables),
         tables.allowsPointer(
           SemanticNodeID(nodeID.rawValue), session: session, subtreeCache: subtreeCache
         ),
         let record = tables.actionsByNodeID[nodeID],
         !record.disabled
       else { return }
+      if nodeID != origin {
+        tables.stepFocus(
+          .focus(SemanticNodeID(nodeID.rawValue)), session: session,
+          subtreeCache: subtreeCache, textSelection: textSelection)
+      }
       record.onPress?()
       if let multiTap = record.multiTap {
         clickedMultiTapNode = nodeID

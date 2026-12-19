@@ -326,7 +326,7 @@ struct TextAndPickerControlTests {
     _ = try await host.commitAndRender(at: 0.2)
     let stepMax = try #require(host.semanticTree.node(forKey: "int-stepper"))
     let incBtn = try #require(
-      stepMax.children.compactMap { host.semanticTree.node(for: $0) }.first { $0.label == "+" }
+      host.semanticTree.preOrderNodes(from: stepMax.id).first { $0.label == "Increment" }
     )
     #expect(incBtn.states.contains(.disabled))
     #expect(await host.invokeSemanticAction(.focus, on: "int-stepper"))
@@ -336,7 +336,7 @@ struct TextAndPickerControlTests {
     _ = try await host.commitAndRender(at: 0.26)
     let stepMin = try #require(host.semanticTree.node(forKey: "int-stepper"))
     let decBtn = try #require(
-      stepMin.children.compactMap { host.semanticTree.node(for: $0) }.first { $0.label == "-" }
+      host.semanticTree.preOrderNodes(from: stepMin.id).first { $0.label == "Decrement" }
     )
     #expect(decBtn.states.contains(.disabled))
     #expect(await host.invokeSemanticAction(.increment, on: "dbl-stepper"))

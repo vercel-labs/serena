@@ -75,9 +75,7 @@ extension SerenaAppHost {
     {
       await cancelIndicatorInteraction(at: lastTimestamp, inDesktopBatch: false)
     }
-    let observesHover =
-      (tables.hasHoverHandlers || pointerArena.hoveredIndicatorID != nil)
-      && pointerArena.lastPointerPosition != nil
+    let observesHover = observesStationaryPointer
     let pipeline = session.pipeline
     guard
       let updates = await pipeline.takeScrollUpdates(

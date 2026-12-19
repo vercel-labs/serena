@@ -47,6 +47,7 @@ extension SerenaAppHost {
     case .key(let key):
       if handleSettingsShortcut(key) { return }
       if key.isDown { pointerArena.releaseMenuHover(actions: tables.actionsByNodeID) }
+      let previousFocus = tables.focusState.focusedNodeID
       await keyboardRouter.handleKey(
         key, at: resolvedTime, clipboard: clipboard,
         serialize: serializeSelection, writeClipboard: { clipboard.write($0) },
@@ -56,6 +57,11 @@ extension SerenaAppHost {
         },
         dispatchEscape: { handleWindowEscape(key, editing: $0) }
       )
+      if key.isDown,
+        [.tab, .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .home, .end].contains(key.code)
+      {
+        await revealKeyboardFocus(after: previousFocus, inDesktopBatch: inDesktopBatch)
+      }
       await reportTextSelection()
       notifyWakeNeeded()
     case .scroll(let scroll):

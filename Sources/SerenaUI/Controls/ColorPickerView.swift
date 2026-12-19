@@ -281,8 +281,10 @@ public struct ColorPicker: View {
         swatchGrid(prefix: prefix, disabled: disabled)
       }
       channelSliders(lch: lch, prefix: prefix, disabled: disabled)
+        .fillCrossAxis()
     }
     .padding(theme.spacing.sm)
+    .flexShrink(0)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)

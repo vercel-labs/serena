@@ -255,6 +255,7 @@ extension SerenaAppHost {
   ) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
     pointerArena.help.advance(to: resolvedTime)
+    pointerArena.gestureHost.repeatingPress.advance(to: resolvedTime)
     if session.syncRegisteredFonts() { subtreeCache.tracker.markRootDirty() }
     geometry.resetExternalRetriesIfNeeded(
       externalEpoch: subtreeCache.tracker.externalInvalidationEpoch
@@ -267,7 +268,7 @@ extension SerenaAppHost {
     )
     let loweredFocus = tables.effectiveFocusedNodeID
     let outgoingEdit = tables.textEditBinding(for: loweredFocus)
-    let loweredPressed = pointerArena.activePressedNodeID
+    let loweredPressed = pointerArena.displayedPressedNodeID(in: tables)
     let pendingTx = subtreeCache.tracker.consumePendingTransactions()
     let activeTransaction = AnimationTransaction.current ?? pendingTx.root
     let (loweredRoot, loweredResult) = lowerForCommit(
@@ -314,6 +315,7 @@ extension SerenaAppHost {
       protectedPathWasVisited: loweredResult.protectedPathWasVisited,
       session: session, subtreeCache: subtreeCache, textSelection: textSelection
     )
+    pruneRepeatingPress()
     reconcilePostCommitSubsystems(
       liveNodeIDs: liveNodeIDs, loweredRoot: loweredRoot, loweredResult: loweredResult,
       matchedEntries: matchedEntries, matchedFollowerLinks: matchedFollowerLinks
@@ -479,7 +481,8 @@ extension SerenaAppHost {
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
     let showHelp = pointerArena.help.advance(to: resolvedTime)
-    if !(await stepActiveKeyframesIfNeeded(at: resolvedTime)), showHelp {
+    let repeated = pointerArena.gestureHost.repeatingPress.advance(to: resolvedTime)
+    if !(await stepActiveKeyframesIfNeeded(at: resolvedTime)), showHelp || repeated {
       _ = await commit(at: resolvedTime)
     }
     needsPresent = false

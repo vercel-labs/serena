@@ -352,7 +352,7 @@ struct ControlsAndStylesTests {
     #expect(model.customIncCount == 1)
     let closureNode = try #require(host.semanticTree.node(forKey: "step-closure"))
     let decBtn = try #require(
-      closureNode.children.compactMap { host.semanticTree.node(for: $0) }.first { $0.label == "-" }
+      host.semanticTree.preOrderNodes(from: closureNode.id).first { $0.label == "Decrement" }
     )
     #expect(decBtn.states.contains(.disabled))
 

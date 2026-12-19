@@ -233,14 +233,19 @@ struct IMEGeometryTests {
     try await host.commitAndRender(at: 0.1)
     let id = try #require(host.nodeID(forKey: "body"))
     let bounds = try #require(host.layoutRect(for: id))
-    // The focused editor draws a two-point stroke unless a custom border is supplied.
-    let inset = borderWidth ?? 2
+    let inset = borderWidth ?? 0
+    // A revealed caret has breathing room. Scrolling it out of view clamps the
+    // input method anchor to the inner edge of the viewport instead.
+    let last = try await area(host)
+    #expect(last.rect.y + last.rect.height <= bounds.y + bounds.height - inset - 0.99)
     await host.pipeline.setScrollOffset(for: id, offset: .zero)
     try await host.renderFrame(at: 0.15)
     let bottom = try await area(host)
     #expect(abs(bottom.rect.y + bottom.rect.height - (bounds.y + bounds.height - inset)) < 0.01)
     controller.edit.setCaret(0)
     try await host.commitAndRender(at: 0.2)
+    let first = try await area(host)
+    #expect(first.rect.y >= bounds.y + inset + 0.99)
     await host.pipeline.setScrollOffset(for: id, offset: SIMD2(0, 130))
     try await host.renderFrame(at: 0.3)
     let top = try await area(host)

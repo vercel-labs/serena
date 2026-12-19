@@ -355,7 +355,7 @@ design.<span class="call">draw</span>(
         <a class="preview" href="/home/showcase-primitives.png">
           <img src="/home/showcase-primitives.png" width="1280" height="800"
                loading="lazy" fetchpriority="low"
-               alt="Controls with inputs, shapes, chart and a million-row list">
+               alt="Chart controls, notes, shapes, a signal chart and a million-row list">
           <span class="caption">
             <span>App capture · 1280 × 800</span>
             <span>Full size <span aria-hidden="true">↗</span></span>
@@ -363,21 +363,18 @@ design.<span class="call">draw</span>(
         </a>
         <div>
           <h3>Controls bound to state</h3>
-          <p>The slider and label share a value. Drag the slider to update the exposure percentage.</p>
+          <p>Drag the exposure slider to change the signal and its peak. Switch between bars, a line, or both.</p>
           <figure>
             <figcaption>
               Swift excerpt
-              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaShowcase/PrimitivesScene.swift#L192-L195">
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaShowcase/PrimitivesScene.swift#L257-L260">
                 View source <span aria-hidden="true">→</span>
               </a>
             </figcaption>
-            <pre><code><span class="type">Slider</span>(
-  value: $model.exposure,
-  in: <span class="value">0...100</span>, step: <span class="value">1</span>
-) {
-  <span class="type">Text</span>(<span class="value">"Exposure (\(Int(model.exposure))%)"</span>)
-}
-.<span class="call">fillCrossAxis</span>()</code></pre>
+            <pre><code><span class="type">Slider</span>(value: $model.exposure, in: <span class="value">0...100</span>, step: <span class="value">1</span>)
+  .<span class="call">fillCrossAxis</span>()
+  .<span class="call">id</span>(<span class="value">"primitives-exposure"</span>)
+  .<span class="call">accessibilityLabel</span>(<span class="value">"Exposure"</span>)</code></pre>
           </figure>
           <figure>
             <figcaption>Run from the repo root · Swift 6.4.4+</figcaption>

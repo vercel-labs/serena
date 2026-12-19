@@ -13,7 +13,7 @@ private import SerenaText
 
 /// Interactive hyperlink control backed by `@Environment(\.openURL)` and strict
 /// `SerenaURLSanitizer` validation, plus additive `onOpen:` custom handlers.
-public struct Link<Label: View>: View {
+public struct Link<Label: View>: View, DirectStateBindable {
   private enum Destination {
     case url(URL, onOpen: (@AppActor (URL) -> Void)?)
     case rawString(String, onOpen: (@AppActor (String) -> Void)?)
@@ -22,7 +22,9 @@ public struct Link<Label: View>: View {
   internal let labelView: Label
   private let inferredTitle: String?
   private let destination: Destination
+  @State private var hovered = false
   @Environment(\.theme) private var theme
+  @Environment(\.tintColor) private var tint
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.openURL) private var openURL
 
@@ -83,6 +85,11 @@ public struct Link<Label: View>: View {
   }
 
   @AppActor
+  internal func bindDirectState(in binder: inout DirectStateBinder) {
+    binder.bind(_hovered)
+  }
+
+  @AppActor
   public var body: some View {
     let enabled = isEnabled
     let envOpenURL = openURL
@@ -121,8 +128,8 @@ public struct Link<Label: View>: View {
     return
       labelView
       .textSelection(.disabled)
-      .underline(inferredTitle != nil)
-      .foregroundStyle(enabled ? theme.palette.accent : theme.palette.foregroundSubtle)
+      .underline(hovered && press != nil && inferredTitle != nil)
+      .foregroundStyle(enabled ? theme.controlAccent(tint) : theme.palette.foregroundSubtle)
       .controlSemantics(
         role: .link,
         label: inferredTitle,
@@ -131,6 +138,11 @@ public struct Link<Label: View>: View {
         focusable: enabled && safeString != nil,
         onPress: press
       )
+      // Continuous handlers coexist with client onHover and receive an end on disable.
+      .onContinuousHover { phase in
+        let active = phase != .ended
+        if hovered != active { hovered = active }
+      }
   }
 }
 

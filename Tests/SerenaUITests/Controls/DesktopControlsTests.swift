@@ -228,7 +228,7 @@ struct DesktopControlsTests {
     )
     _ = try await host.commitAndRender(at: 0.0)
 
-    let keys = ["fr-slider", "fr-checkbox", "fr-stepper", "fr-picker", "fr-link", "fr-row"]
+    let keys = ["fr-picker", "fr-link", "fr-row"]
     for key in keys {
       #expect(await host.invokeSemanticAction(.focus, on: key) == true)
       _ = try await host.commitAndRender(at: 0.1)
@@ -254,6 +254,7 @@ struct DesktopControlsTests {
     _ = try await host.commitAndRender(at: 0.2)
     let suppressed = try #require(findDesc(host.lowerDescriptor(), key: "fr-disabled-ring"))
     #expect(suppressed.visual.focusRingColor.alpha == 0 && suppressed.visual.focusRingWidth == 0)
+    #expect(suppressed.children.first?.visual.focusRingWidth == 0)
 
     // Verify Tab moves focus and paints visible focus halo pixels outside checkbox bounds on GPU.
     #expect(await host.invokeSemanticAction(.focus, on: "fr-slider") == true)
@@ -261,11 +262,52 @@ struct DesktopControlsTests {
     _ = try await host.commitAndRender(at: 0.3)
     let cbNodeID = try #require(host.nodeID(forKey: "fr-checkbox"))
     #expect(host.focusedNodeID == SemanticNodeID(cbNodeID.rawValue))
+    let checkbox = try #require(findDesc(host.lowerDescriptor(), key: "fr-checkbox"))
+    let box = try #require(checkbox.children.first)
+    #expect(checkbox.visual.focusRingWidth == 0)
+    #expect(box.visual.focusRingWidth == 3.5 && box.visual.focusRingOutset == 3)
+    #expect(box.visual.focusRingColor.alpha > 0 && box.visual.focusRingColor.alpha < 1)
+    #expect(box.visual.cornerRadius == 5)
+    #expect(box.style.width == .points(16) && box.style.height == .points(16))
     let cbRect = try #require(host.layoutRect(forKey: "fr-checkbox"))
     let fb = await host.pipeline.framebuffer()
     let outsidePx = fb.pixel(x: max(Int(cbRect.x) - 1, 0), y: Int(cbRect.y + cbRect.height * 0.5))
     let canvasPx = fb.pixel(x: 2, y: 2)
     #expect(outsidePx != canvasPx)
+    try await sendClick(host, at: cbRect.origin + cbRect.size * 0.5, t: 0.35)
+    try await host.commitAndRender(at: 0.4)
+    let clicked = try #require(findDesc(host.lowerDescriptor(), key: "fr-checkbox"))
+    #expect(clicked.children.first?.visual.focusRingWidth == 0)
+  }
+
+  @Test("Keyboard rings follow individual segments and radio indicators without spanning labels")
+  @AppActor
+  func groupFocusGeometry() async throws {
+    let choices = [RadioOption(value: 0, label: "One"), RadioOption(value: 1, label: "Two")]
+    let root = VStack(spacing: 16) {
+      Picker("Mode", selection: .constant(1), options: choices)
+        .pickerStyle(.segmented).frame(width: 160).id("modes")
+      RadioGroup(options: choices, selection: .constant(0)).tint(.red).id("radios")
+    }
+    let host = await SerenaAppHost.start(root: root, width: 200, height: 125)
+    try await host.commitAndRender()
+    try await host.dispatch(.key(KeyEvent(code: .tab)))
+    try await host.commitAndRender()
+    let modes = try #require(findDesc(host.lowerDescriptor(), key: "modes"))
+    #expect(modes.visual.focusRingWidth == 0)
+    #expect(modes.children.first?.visual.focusRingWidth == 0)
+    let selected = try #require(modes.children.last)
+    #expect(selected.visual.focusRingWidth == 3.5 && selected.visual.focusRingOutset == 3)
+    #expect(selected.visual.cornerRadius == 6)
+    try await host.dispatch(.key(KeyEvent(code: .tab)))
+    try await host.commitAndRender()
+    let radio = try #require(findDesc(host.lowerDescriptor(), key: "radios")?.children.first)
+    let dot = try #require(radio.children.first)
+    #expect(radio.visual.focusRingWidth == 0)
+    #expect(dot.visual.focusRingWidth == 3.5 && dot.visual.focusRingOutset == 3)
+    #expect(dot.visual.focusRingColor == Color.red.scaledOpacity(by: 0.6))
+    #expect(dot.visual.cornerRadius == 8)
+    #expect(dot.style.width == .points(16) && dot.style.height == .points(16))
   }
 
   @Test("NavigationSplitView dividers clamp to columnWidth, show .colResize, & survive resize")

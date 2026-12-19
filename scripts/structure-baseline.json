@@ -5,9 +5,6 @@
   "Examples/SerenaShowcase" : {
     "family PrimitivesScene" : 2
   },
-  "Examples/SerenaShowcase/PrimitivesScene.swift" : {
-    "type PrimitivesShowcaseView / func leftControlsAndInputsCard ( theme : Theme ) -> some View" : 80
-  },
   "Examples/SerenaStudio" : {
     "family StudioServices" : 2
   },

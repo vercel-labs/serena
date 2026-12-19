@@ -290,11 +290,13 @@ extension RenderPipeline {
   package func setScrollOffset(
     for nodeID: NodeID,
     offset: SIMD2<Float>,
-    animated: Bool = false
+    animated: Bool = false,
+    deferUntilPresented: Bool = false
   ) {
     if scroll.setScrollOffset(
       for: nodeID, offset: offset, animated: animated, fallbackTimestamp: lastTimestamp ?? 0.0
     ) {
+      if deferUntilPresented { scroll.awaitingScrollPresentation = true }
       backend.invalidateDamage()
     }
   }

@@ -458,9 +458,9 @@ internal final class PointerArena {
     actions: [NodeID: ActionRecord],
     session: AppSession
   ) {
+    if pointer.phase == .up, let button = pointer.button, button != .primary { return }
     guard let captured = state.pointerCaptureNodeID else { return }
-    guard let record = actions[captured], !record.disabled,
-      let onPointer = record.onPointer
+    guard let record = actions[captured], !record.disabled, let onPointer = record.onPointer
     else {
       state.pointerCaptureNodeID = nil
       cancelIfCaptureLost()

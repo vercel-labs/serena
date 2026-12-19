@@ -13,6 +13,7 @@ internal struct LoweredNode {
   private static let flagFocusEffectSet: UInt8 = 1 << 1
   private static let flagFocusEffectDisabled: UInt8 = 1 << 2
   private static let flagEnvironmentDisabled: UInt8 = 1 << 3
+  private static let flagControlFocusTarget: UInt8 = 1 << 4
 
   var descriptor: NodeDescriptor {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
@@ -65,26 +66,24 @@ internal struct LoweredNode {
     }
   }
 
+  private mutating func setFlag(_ flag: UInt8, to value: Bool) {
+    packedFlags = value ? packedFlags | flag : packedFlags & ~flag
+  }
+
   var explicitlyUnfocusable: Bool {
     get { (packedFlags & Self.flagExplicitlyUnfocusable) != 0 }
-    set {
-      if newValue {
-        packedFlags |= Self.flagExplicitlyUnfocusable
-      } else {
-        packedFlags &= ~Self.flagExplicitlyUnfocusable
-      }
-    }
+    set { setFlag(Self.flagExplicitlyUnfocusable, to: newValue) }
+  }
+
+  var isControlFocusTarget: Bool { packedFlags & Self.flagControlFocusTarget != 0 }
+
+  mutating func markControlFocusTarget() {
+    packedFlags |= Self.flagControlFocusTarget
   }
 
   var environmentDisabled: Bool {
     get { (packedFlags & Self.flagEnvironmentDisabled) != 0 }
-    set {
-      if newValue {
-        packedFlags |= Self.flagEnvironmentDisabled
-      } else {
-        packedFlags &= ~Self.flagEnvironmentDisabled
-      }
-    }
+    set { setFlag(Self.flagEnvironmentDisabled, to: newValue) }
   }
 
   var focusEffectDisabledOverride: Bool? {

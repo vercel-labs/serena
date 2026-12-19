@@ -60,6 +60,7 @@ internal struct InputHandlers {
     }
   }
 
+  var repeatsPress = false
   var keys: [WindowKey] = []
   var modifiers: [@AppActor (KeyModifiers) -> Void] = []
   var pointers: [@AppActor (PointerEvent) -> PointerDisposition] = []

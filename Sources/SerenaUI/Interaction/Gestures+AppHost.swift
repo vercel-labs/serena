@@ -72,6 +72,7 @@ package final class ActionInteractionExtras {
   internal var helpTooltip: HelpTooltipState?
   internal var inputHandlers = InputHandlers()
   internal var onSelect: (@AppActor () -> Void)?
+  internal var segmentGroupID: NodeID?
   internal var onMenuHighlight: (@AppActor (Bool) -> Void)?
 
   package init(
@@ -117,6 +118,7 @@ package final class ActionInteractionExtras {
     clone.helpTooltip = helpTooltip
     clone.inputHandlers = inputHandlers
     clone.onSelect = onSelect
+    clone.segmentGroupID = segmentGroupID
     clone.onMenuHighlight = onMenuHighlight
     return clone
   }
@@ -198,7 +200,10 @@ internal final class GestureHostState {
   internal var persistentRecognizers: [PersistentRecognizerKey: any AnyGestureRecognizer] = [:]
   internal var activeRecognizers: [ActiveRecognizerEntry] = []
   internal var lastPointerPosition: SIMD2<Float> = .zero
-  internal var suppressChildPress = false
+  internal var suppressChildPress = false {
+    didSet { if suppressChildPress { repeatingPress.stop() } }
+  }
+  internal let repeatingPress = RepeatingPress()
 
   internal var consumesNextTextCommit = false
   internal var orderedKeyboardShortcuts: [(nodeID: NodeID, shortcut: KeyboardShortcut)] = []
@@ -295,6 +300,7 @@ internal final class GestureHostState {
   }
 
   internal func cancelAll() {
+    repeatingPress.stop()
     for entry in activeRecognizers { entry.recognizer.reset() }
     activeRecognizers.removeAll(keepingCapacity: true)
     suppressChildPress = false

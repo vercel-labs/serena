@@ -118,6 +118,7 @@ extension SerenaAppHost {
       accentColor: environment.theme.palette.accent, session: session,
       subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
     )
+    updateRepeatingPress(pointer, at: time)
     updateHelp(pointer, at: time)
     if textSelection.readOnlySelection != initialSelection { await reportTextSelection() }
   }

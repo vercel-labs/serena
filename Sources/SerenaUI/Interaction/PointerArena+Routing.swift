@@ -12,13 +12,43 @@ extension PointerArena {
     // leaves and returns. A gesture that takes ownership explicitly suppresses the press.
     if case .armed(let id, _, .primary) = dragState,
       let role = tables.storedSemanticTree.node(for: SemanticNodeID(id.rawValue))?.role,
-      role == .button || role == .menuItem, tables.actionsByNodeID[id]?.multiTap == nil
+      role == .button || role == .menuItem || role == .checkbox || role == .radio
+        || tables.actionsByNodeID[id]?.segmentGroupID != nil,
+      tables.actionsByNodeID[id]?.multiTap == nil
     {
       return
     }
     _ = DragMachine.step(
       state: &dragState, sequence: &dragSequence, event: .pointerMove(position: pointer.position)
     )
+  }
+
+  /// The pressed origin owns the gesture. Choice controls highlight only a valid release
+  /// target, so tracking across a segmented picker never changes the binding mid-drag.
+  internal func displayedPressedNodeID(in tables: CommitTableIndex) -> NodeID? {
+    guard let source = activePressedNodeID else { return nil }
+    let role = tables.storedSemanticTree.node(for: SemanticNodeID(source.rawValue))?.role
+    guard
+      role == .checkbox || role == .radio
+        || tables.actionsByNodeID[source]?.segmentGroupID != nil
+    else { return source }
+    return releaseTarget(from: source, hits: lastHoverHits, tables: tables)
+  }
+
+  internal func releaseTarget(
+    from source: NodeID, hits: [PickHit], tables: CommitTableIndex
+  ) -> NodeID? {
+    guard let group = tables.actionsByNodeID[source]?.segmentGroupID else {
+      return hits.contains(where: { $0.nodeID == source }) ? source : nil
+    }
+    guard let origin = tables.actionsByNodeID[source],
+      !origin.disabled || origin.inputHandlers.repeatsPress
+    else { return nil }
+    for hit in hits {
+      guard let action = tables.actionsByNodeID[hit.nodeID], action.onPress != nil else { continue }
+      return action.segmentGroupID == group && !action.disabled ? hit.nodeID : nil
+    }
+    return nil
   }
 
   internal func advanceGestures(at resolvedTime: Double, session: AppSession) {

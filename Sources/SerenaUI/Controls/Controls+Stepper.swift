@@ -8,8 +8,8 @@ private import SerenaText
 // MARK: - Stepper
 
 /// Increment/decrement control generic over `Label` and any `Strideable` value (as well as
-/// callback-driven `onIncrement`/`onDecrement` initializers), adapting automatically to macOS
-/// `Form` rows with a compact vertical chevron stepper pill.
+/// callback-driven `onIncrement`/`onDecrement` initializers). Press and hold either arrow
+/// to repeat that action, or move to the other arrow to reverse direction.
 public struct Stepper<Label: View>: View {
   private typealias StepEvaluation = (
     formatted: String?,
@@ -25,7 +25,7 @@ public struct Stepper<Label: View>: View {
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.isInForm) private var isInForm
-  @Environment(\.controlSize) private var controlSize
+  @State private var lastDirectionUp = true
 
   public init<V: Strideable & Sendable>(
     _ title: String,
@@ -81,28 +81,24 @@ public struct Stepper<Label: View>: View {
   public var body: some View {
     let disabled = !isEnabled
     let state = evaluator(disabled)
+    let foreground = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+    let increment = { @AppActor in adjust(up: true) }
+    let decrement = { @AppActor in adjust(up: false) }
     let row = HStack(alignment: .center, spacing: theme.spacing.sm) {
-      labelView.foregroundStyle(
-        disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
-      )
-      if isInForm {
-        Spacer()
-      }
+      labelView.foregroundStyle(foreground)
+      Spacer()
       if let formatted = state.formatted {
         Text(formatted)
           .font(theme.typography.callout)
-          .foregroundStyle(
-            disabled ? theme.palette.foregroundSubtle : theme.palette.foregroundMuted
-          )
+          .foregroundStyle(foreground)
+          .flexShrink(0)
       }
-      if isInForm {
-        formChevronPill(state: state, theme: theme)
-      } else {
-        stepButton("-", enabled: state.canDec, theme: theme, action: state.dec)
-        stepButton("+", enabled: state.canInc, theme: theme, action: state.inc)
-      }
+      StepperArrows(
+        canIncrement: state.canInc, canDecrement: state.canDec,
+        increment: increment, decrement: decrement
+      )
     }
-    return
+    let control =
       row
       .updatingStyle { patch in
         if isInForm {
@@ -111,126 +107,32 @@ public struct Stepper<Label: View>: View {
         }
       }
       .controlSemantics(
-        role: .group,
-        label: inferredTitle,
-        value: state.formatted,
-        disabled: disabled,
-        focusable: !disabled
+        role: .group, label: inferredTitle, value: state.formatted,
+        disabled: disabled, focusable: !disabled
       )
       .updatingStyle { patch in
         guard !disabled else { return }
-        patch.onIncrement = state.inc
-        patch.onDecrement = state.dec
+        patch.onIncrement = increment
+        patch.onDecrement = decrement
         patch.onKeyDown = { key in
           switch key.code {
-          case .arrowUp: state.inc()
-          case .arrowDown: state.dec()
+          case .arrowUp: increment()
+          case .arrowDown: decrement()
+          case .space: adjust(up: lastDirectionUp)
           default: return false
           }
           return true
         }
       }
+    return AdjustableControl(content: control, part: .stepper)
   }
 
   @AppActor
-  private func formChevronPill(state: StepEvaluation, theme: Theme) -> some View {
-    let pillW: Float =
-      switch controlSize {
-      case .mini: 18
-      case .small: 20
-      case .regular: 22
-      case .large: 26
-      }
-    let halfH: Float =
-      switch controlSize {
-      case .mini: 10
-      case .small: 11
-      case .regular: 12
-      case .large: 14
-      }
-    return VStack(alignment: .center, spacing: 0) {
-      chevronHalfButton(
-        isUp: true,
-        width: pillW,
-        height: halfH,
-        enabled: state.canInc,
-        theme: theme,
-        action: state.inc
-      )
-      Box()
-        .frame(width: .percent(1.0), height: .points(1))
-        .background(theme.palette.border)
-        .flexShrink(0)
-      chevronHalfButton(
-        isUp: false,
-        width: pillW,
-        height: halfH,
-        enabled: state.canDec,
-        theme: theme,
-        action: state.dec
-      )
-    }
-    .background(theme.palette.surfaceInteractive)
-    .border(theme.palette.border, width: 1)
-    .cornerRadius(theme.radii.sm)
-    .clipToBounds(true)
-    .flexShrink(0)
-  }
-
-  @AppActor
-  private func chevronHalfButton(
-    isUp: Bool,
-    width: Float,
-    height: Float,
-    enabled: Bool,
-    theme: Theme,
-    action: @escaping @AppActor () -> Void
-  ) -> some View {
-    let color = enabled ? theme.palette.foreground : theme.palette.foregroundSubtle
-    let cx = width * 0.5
-    let cy = height * 0.5
-    let arm: Float = 3.2
-    let dy: Float = isUp ? 1.5 : -1.5
-    let prims: [CanvasPrimitive] = [
-      .line(from: SIMD2(cx - arm, cy + dy), to: SIMD2(cx, cy - dy), width: 1.5, color: color),
-      .line(from: SIMD2(cx, cy - dy), to: SIMD2(cx + arm, cy + dy), width: 1.5, color: color),
-    ]
-    return Box()
-      .frame(width: width, height: height)
-      .background(enabled ? theme.palette.surfaceInteractive : theme.palette.surfaceSubtle)
-      .canvasPrimitives(prims)
-      .controlSemantics(
-        role: .button,
-        label: isUp ? "Increment" : "Decrement",
-        disabled: !enabled,
-        focusable: false,
-        onPress: enabled ? action : nil
-      )
-  }
-
-  @AppActor
-  private func stepButton(
-    _ symbol: String,
-    enabled: Bool,
-    theme: Theme,
-    action: @escaping @AppActor () -> Void
-  ) -> some View {
-    let side: Float =
-      switch controlSize {
-      case .mini: 22
-      case .small: 24
-      case .regular: 28
-      case .large: 32
-      }
-    return Button(symbol, action: action)
-      .buttonStyle(.plain)
-      .disabled(!enabled)
-      .padding(0)
-      .frame(width: side, height: side)
-      .background(enabled ? theme.palette.surfaceInteractive : theme.palette.surfaceSubtle)
-      .foregroundStyle(enabled ? theme.palette.foreground : theme.palette.foregroundSubtle)
-      .border(theme.palette.border, width: 1)
-      .cornerRadius(theme.radii.sm)
+  private func adjust(up: Bool) {
+    let current = evaluator(false)
+    guard up ? current.canInc : current.canDec else { return }
+    if up != lastDirectionUp { lastDirectionUp = up }
+    if up { current.inc() } else { current.dec() }
   }
 
   private static func makeStrideableEvaluator<V: Strideable & Sendable>(
@@ -263,7 +165,7 @@ public struct Stepper<Label: View>: View {
       let cur = min(max(value.wrappedValue, bounds.lowerBound), bounds.upperBound)
       let inc: @AppActor () -> Void = {
         let v = min(max(value.wrappedValue, bounds.lowerBound), bounds.upperBound)
-        if v.distance(to: bounds.upperBound) <= safeStep {
+        if Self.withinStep(v, bounds.upperBound, step: safeStep) {
           value.wrappedValue = bounds.upperBound
         } else {
           value.wrappedValue = v.advanced(by: safeStep)
@@ -271,7 +173,7 @@ public struct Stepper<Label: View>: View {
       }
       let dec: @AppActor () -> Void = {
         let v = min(max(value.wrappedValue, bounds.lowerBound), bounds.upperBound)
-        if bounds.lowerBound.distance(to: v) <= safeStep {
+        if Self.withinStep(bounds.lowerBound, v, step: safeStep) {
           value.wrappedValue = bounds.lowerBound
         } else {
           value.wrappedValue = v.advanced(by: -safeStep)
@@ -287,6 +189,21 @@ public struct Stepper<Label: View>: View {
     }
   }
 
+  private static func withinStep<V: Strideable>(_ low: V, _ high: V, step: V.Stride) -> Bool {
+    // A full integer range can be wider than its signed Stride. The unsigned
+    // difference of the ordered bit patterns represents that distance exactly.
+    func reaches<I: FixedWidthInteger>(_ lower: I, _ count: Int) -> Bool {
+      guard let upper = high as? I else { return false }
+      let distance =
+        I.Magnitude(truncatingIfNeeded: upper) &- I.Magnitude(truncatingIfNeeded: lower)
+      return distance <= count
+    }
+    if let lower = low as? any FixedWidthInteger, let count = step as? Int {
+      return reaches(lower, count)
+    }
+    return low.distance(to: high) <= step
+  }
+
   private static func makeFloatingEvaluator(
     binding: Binding<Double>,
     bounds: ClosedRange<Double>,
@@ -294,7 +211,7 @@ public struct Stepper<Label: View>: View {
   ) -> @AppActor (Bool) -> StepEvaluation {
     return { disabled in
       let cur = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: nil)
-      let eps = max(step * 1e-6, 1e-9)
+      let eps = min(step, bounds.upperBound - bounds.lowerBound) * 1e-6
       let adjust: @AppActor (Double) -> Void = { delta in
         let v = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: nil)
         binding.wrappedValue = ControlMath.clampAndSnap(v + delta, in: bounds, step: nil)
@@ -307,5 +224,86 @@ public struct Stepper<Label: View>: View {
         dec: { adjust(-step) }
       )
     }
+  }
+}
+
+private struct StepperArrows: PrimitiveView, ViewLowerable {
+  let canIncrement: Bool
+  let canDecrement: Bool
+  let increment: @AppActor () -> Void
+  let decrement: @AppActor () -> Void
+
+  @AppActor
+  func lower(
+    in session: inout LoweringSession, path: StructuralPath, overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let height = session.environment.controlSize.segmentHeight
+    let width = (height * 5 / 6).rounded()
+    let theme = session.environment.theme
+    var patch = StylePatch()
+    patch.layout.direction = .column
+    patch.layout.width = .points(width)
+    patch.layout.height = .points(height)
+    patch.layout.flexShrink = 0
+    patch.visual.background = theme.controlSurface(pressed: false)
+    patch.visual.cornerRadius = width / 4
+    patch.visual.clipToBounds = true
+    if let overlayPatch { patch.formMerge(with: overlayPatch) }
+    let group = session.resolvePath(path, key: patch.id)
+    let buttons = [true, false].map { up in
+      let buttonPath = group.child(up ? 0 : 1)
+      let enabled = up ? canIncrement : canDecrement
+      let pressed = enabled && session.pressedNodeID == buttonPath.nodeID
+      let size = SIMD2(width, height / 2)
+      var child = StylePatch(role: .button, label: up ? "Increment" : "Decrement")
+      child.layout.width = .points(size.x)
+      child.layout.height = .points(size.y)
+      child.layout.flexShrink = 0
+      child.visual.background = pressed ? theme.controlSurface(pressed: true) : .clear
+      child.visual.canvasPrimitives = Self.arrow(
+        up: up, enabled: enabled, size: size, theme: theme
+      )
+      child.disabled = !enabled
+      child.focusable = false
+      child.assigned.insert(.focusable)
+      child.onPress = up ? increment : decrement
+      var node = session.makeLeafNode(
+        path: buttonPath, patch: child, text: nil, provenance: SourceProvenance()
+      )
+      node.action?.preservesFocusOnPress = true
+      node.action?.segmentGroupID = group.nodeID
+      node.action?.inputHandlers.repeatsPress = true
+      return node
+    }
+    var node = session.makeContainerNode(
+      path: group, patch: patch, provenance: SourceProvenance(), children: buttons
+    )
+    node.markControlFocusTarget()
+    return [node]
+  }
+
+  private static func arrow(
+    up: Bool, enabled: Bool, size: SIMD2<Float>, theme: Theme
+  ) -> [CanvasPrimitive] {
+    let ink = enabled ? theme.palette.foreground : theme.palette.foregroundSubtle
+    let arm = size.x * 0.235
+    let centerX = size.x / 2
+    let y = size.y * (up ? 0.54 : 0.46)
+    let dy = arm * (up ? 0.5 : -0.5)
+    let tip = SIMD2(centerX, y - dy)
+    let stroke = size.x * 0.09
+    var shapes: [CanvasPrimitive] = [
+      .line(from: SIMD2(centerX - arm, y + dy), to: tip, width: stroke, color: ink),
+      .line(from: tip, to: SIMD2(centerX + arm, y + dy), width: stroke, color: ink),
+    ]
+    if up {
+      shapes.append(
+        .capsule(
+          origin: SIMD2(3, size.y - 1), size: SIMD2(size.x - 6, 1),
+          fill: theme.palette.foregroundSubtle.scaledOpacity(by: 0.55)
+        )
+      )
+    }
+    return shapes
   }
 }

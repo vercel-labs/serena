@@ -81,10 +81,16 @@ internal struct ContinuousHoverState {
 }
 
 extension SerenaAppHost {
+  /// A pressed control may move away from a stationary pointer as its parent scrolls.
+  internal var observesStationaryPointer: Bool {
+    pointerArena.lastPointerPosition != nil
+      && (tables.hasHoverHandlers || pointerArena.hoveredIndicatorID != nil
+        || pointerArena.activePressedNodeID != nil)
+  }
+
   /// Re-pick the committed presentation without synthesizing a pointer move or drag.
   internal func refreshStationaryHover() async {
-    guard tables.hasHoverHandlers || pointerArena.hoveredIndicatorID != nil,
-      let point = pointerArena.lastPointerPosition
+    guard observesStationaryPointer, let point = pointerArena.lastPointerPosition
     else { return }
     let (result, presented, redraw, _) = await session.pipeline.pickPointer(
       at: point, lastPosition: point, pressed: pointerArena.primaryDown,
@@ -98,6 +104,7 @@ extension SerenaAppHost {
         markNeedsPresent: { needsPresent = true }
       )
     }
+    let highlighted = pointerArena.displayedPressedNodeID(in: tables)
     if pointerArena.updateHoverState(
       for: .moved, hits: pointerArena.hoveredIndicatorID == nil ? hits : [],
       actions: tables.actionsByNodeID,
@@ -105,6 +112,8 @@ extension SerenaAppHost {
     ) || redraw {
       needsPresent = true
     }
+    pointerArena.refreshPressedPreview(
+      from: highlighted, tables: tables, subtreeCache: subtreeCache)
   }
 }
 
@@ -150,6 +159,7 @@ extension PointerArena {
         markNeedsPresent: markNeedsPresent
       )
     }
+    let highlighted = displayedPressedNodeID(in: tables)
     if updateHoverState(
       for: pointer.phase, hits: hoveredIndicatorID == nil ? activeHits : [],
       actions: tables.actionsByNodeID, session: session,
@@ -158,7 +168,18 @@ extension PointerArena {
       markNeedsPresent()
     }
 
+    refreshPressedPreview(from: highlighted, tables: tables, subtreeCache: subtreeCache)
     return (result, presented, activeHits)
+  }
+
+  fileprivate func refreshPressedPreview(
+    from highlighted: NodeID?, tables: CommitTableIndex, subtreeCache: SubtreeCacheStore
+  ) {
+    let next = displayedPressedNodeID(in: tables)
+    if highlighted != next {
+      if let highlighted { subtreeCache.markSubtreesContaining(highlighted) }
+      if let next { subtreeCache.markSubtreesContaining(next) }
+    }
   }
 
   internal func updateHoverState(

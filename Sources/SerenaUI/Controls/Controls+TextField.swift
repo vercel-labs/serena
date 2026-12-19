@@ -109,18 +109,17 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let theme = session.environment.theme
     let isMultiline = axis == .vertical
-    var finalPatch = makeBasePatch(
-      kind: kind,
-      theme: theme,
-      disabled: disabled,
-      isMultiline: isMultiline
+    var finalPatch = StylePatch.textField(
+      kind: kind, theme: session.environment.theme, disabled: disabled,
+      label: label ?? (placeholder.isEmpty ? nil : placeholder), isMultiline: isMultiline
     )
     if let overlayPatch { finalPatch.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: finalPatch.id)
     let nodeID = nodePath.nodeID
-    let isFocused = session.focusedNodeID == SemanticNodeID(nodeID.rawValue)
+    if kind != .plain && session.focusedNodeID == SemanticNodeID(nodeID.rawValue) {
+      finalPatch.visual.applyControlFocus(in: session.environment)
+    }
 
     let (currentText, selectionRange, editBinding) = resolveEditState(
       nodePath: nodePath,
@@ -129,12 +128,6 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     )
     finalPatch.value = currentText
     finalPatch.textSelection = selectionRange
-    if kind != .plain && !finalPatch.assigned.contains(.border) {
-      let borderWidth: Float = isFocused ? 2.0 : 1.0
-      finalPatch.visual.borderColor = isFocused ? theme.palette.focusRing : theme.palette.border
-      finalPatch.visual.borderWidth = borderWidth
-      finalPatch.layout.border = .all(borderWidth)
-    }
 
     let textChild = makeTextChild(
       currentText: currentText,
@@ -167,39 +160,6 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
       )
     }
     return [node]
-  }
-
-  private func makeBasePatch(
-    kind: BuiltInTextFieldStyleKind,
-    theme: Theme,
-    disabled: Bool,
-    isMultiline: Bool
-  ) -> StylePatch {
-    var base = StylePatch()
-    base.layout.display = .flex
-    base.layout.direction = isMultiline ? .column : .row
-    base.layout.alignItems = isMultiline ? .stretch : .center
-    base.layout.minWidth = .points(160)
-    base.layout.minHeight = .points(isMultiline ? 44 : 36)
-    switch kind {
-    case .automatic, .roundedBorder:
-      base.layout.padding = EdgeInsets(
-        top: theme.spacing.sm,
-        leading: theme.spacing.md,
-        bottom: theme.spacing.sm,
-        trailing: theme.spacing.md
-      )
-      base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
-      base.visual.cornerRadius = theme.radii.sm
-    case .plain:
-      base.layout.padding = EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
-      base.visual.background = .clear
-    }
-    base.role = isMultiline ? .multilineTextField : .textField
-    base.label = label ?? (placeholder.isEmpty ? nil : placeholder)
-    base.disabled = disabled
-    base.focusable = !disabled
-    return base
   }
 
   @AppActor
@@ -265,6 +225,45 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         .init(controller: controller, onChange: combinedChange)
       )
     }
+  }
+}
+
+extension StylePatch {
+  internal static func textField(
+    kind: BuiltInTextFieldStyleKind, theme: Theme, disabled: Bool,
+    label: String?, isMultiline: Bool = false
+  ) -> Self {
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = isMultiline ? .column : .row
+    base.layout.alignItems = isMultiline ? .stretch : .center
+    base.layout.minWidth = .points(160)
+    base.layout.minHeight = .points(isMultiline ? 44 : 26)
+    switch kind {
+    case .automatic, .roundedBorder:
+      let dark = theme.colorScheme == .dark
+      let standard: Palette = dark ? .dark : .light
+      let palette = theme.palette
+      let level: Float = dark ? 42 / 255 : 235 / 255
+      let surface: Color =
+        dark && palette.surface == standard.surface
+        ? .srgb(red: 23 / 255, green: 23 / 255, blue: 23 / 255) : palette.surface
+      base.layout.padding = EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6)
+      base.layout.border = .all(1)
+      base.visual.background = disabled ? palette.surfaceSubtle : surface
+      base.visual.cornerRadius = theme.radii.sm
+      base.visual.borderWidth = 1
+      base.visual.borderColor =
+        palette.border == standard.border
+        ? .srgb(red: level, green: level, blue: level) : palette.border
+    case .plain:
+      base.layout.padding = EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
+    }
+    base.role = isMultiline ? .multilineTextField : .textField
+    base.label = label
+    base.disabled = disabled
+    base.focusable = !disabled
+    return base
   }
 }
 

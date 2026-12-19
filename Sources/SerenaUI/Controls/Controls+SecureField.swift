@@ -101,29 +101,26 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let theme = session.environment.theme
-    let base = makeBasePatch(kind: kind, theme: theme, disabled: disabled)
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: merged.id)
+    var finalPatch = StylePatch.textField(
+      kind: kind, theme: session.environment.theme, disabled: disabled,
+      label: label ?? (placeholder.isEmpty ? nil : placeholder)
+    )
+    if let overlayPatch { finalPatch.formMerge(with: overlayPatch) }
+    let nodePath = session.resolvePath(path, key: finalPatch.id)
     let nodeID = nodePath.nodeID
-    let isFocused = session.focusedNodeID == SemanticNodeID(nodeID.rawValue)
+    if kind != .plain && session.focusedNodeID == SemanticNodeID(nodeID.rawValue) {
+      finalPatch.visual.applyControlFocus(in: session.environment)
+    }
 
     let (secretText, editBinding) = resolveEditState(
       nodePath: nodePath,
-      extraOnChange: merged.onTextChange,
+      extraOnChange: finalPatch.onTextChange,
       session: &session
     )
     let masked = String(repeating: "•", count: secretText.count)
 
-    var finalPatch = merged
     finalPatch.value = masked
     finalPatch.textSelection = nil
-    if kind != .plain && !finalPatch.assigned.contains(.border) {
-      let borderW: Float = isFocused ? 2.0 : 1.0
-      finalPatch.visual.borderColor = isFocused ? theme.palette.focusRing : theme.palette.border
-      finalPatch.visual.borderWidth = borderW
-      finalPatch.layout.border = .all(borderW)
-    }
 
     let textChild = makeMaskedChild(
       maskedText: masked,
@@ -156,38 +153,6 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
       )
     }
     return [node]
-  }
-
-  private func makeBasePatch(
-    kind: BuiltInTextFieldStyleKind,
-    theme: Theme,
-    disabled: Bool
-  ) -> StylePatch {
-    var base = StylePatch()
-    base.layout.display = .flex
-    base.layout.direction = .row
-    base.layout.alignItems = .center
-    base.layout.minWidth = .points(160)
-    base.layout.minHeight = .points(36)
-    switch kind {
-    case .automatic, .roundedBorder:
-      base.layout.padding = EdgeInsets(
-        top: theme.spacing.sm,
-        leading: theme.spacing.md,
-        bottom: theme.spacing.sm,
-        trailing: theme.spacing.md
-      )
-      base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
-      base.visual.cornerRadius = theme.radii.sm
-    case .plain:
-      base.layout.padding = EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
-      base.visual.background = .clear
-    }
-    base.role = .textField
-    base.label = label ?? (placeholder.isEmpty ? nil : placeholder)
-    base.disabled = disabled
-    base.focusable = !disabled
-    return base
   }
 
   @AppActor

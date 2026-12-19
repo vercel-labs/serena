@@ -155,7 +155,7 @@ extension PresentationsTests {
     _ = try await host.commitAndRender(at: 0.0)
     let evals0 = host.evaluationCount(forSubtree: "obs-sheet-sub")
 
-    // 1. Focus TextField inside portal sheet -> invalidates ObservedSubtree & draws focus border.
+    // 1. Focusing the field invalidates its observed subtree and paints an outset ring.
     #expect(await host.invokeSemanticAction(.focus, on: "obs-sheet-field") == true)
     _ = try await host.commitAndRender(at: 0.02)
     let evalsAfterFocus = host.evaluationCount(forSubtree: "obs-sheet-sub")
@@ -163,7 +163,8 @@ extension PresentationsTests {
     let focusedDesc = try #require(
       Self.findDescriptor(key: "obs-sheet-field", in: host.lowerDescriptor())
     )
-    #expect(focusedDesc.visual.borderWidth == 2.0)
+    #expect(focusedDesc.visual.borderWidth == 1)
+    #expect(focusedDesc.visual.focusRingWidth > 0)
 
     // 2. Type into TextField inside portal sheet -> updates model and rendered semantic value.
     try await host.dispatch(

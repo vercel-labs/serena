@@ -80,7 +80,9 @@ import Testing
       #expect(rect.y >= 0 && rect.y + rect.height <= 660, "Offscreen \(key)")
     }
     let slider = try #require(controls.first { $0.key == "adjust-lines" }?.bounds)
-    try await session.click(at: SIMD2(slider.x + slider.width * 0.25, slider.y + 12))
+    // The 20 pt thumb travels between centers inset 10 pt from either edge.
+    let quarter = slider.x + 10 + (slider.width - 20) * 0.25
+    try await session.click(at: SIMD2(quarter, slider.y + slider.height * 0.5))
     let tree = try await session.treeJSON()
     #expect(tree.contains("15 lines per plate"))
     let before = try await session.framebuffer()

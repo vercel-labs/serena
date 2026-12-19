@@ -80,7 +80,7 @@ struct AccessKitTextRunSpikeTests {
       #expect(store.takeShellUpdate().tree == nil)
     }
     await store.publishPresentedTextInput(in: host.pipeline, status: .suboptimalPresented)
-    let scrolled = try presentedCaret(store, adapter: &adapter)
+    let scrolled = try presentedCaret(store, adapter: &adapter, clippedAtBottom: true)
     #expect(abs(scrolled.y - shown.y - 3) < 0.01)
     #expect(host.session.commitCount == commitID)
     await store.publishPresentedTextInput(in: host.pipeline, status: .presented)
@@ -135,7 +135,8 @@ struct AccessKitTextRunSpikeTests {
   }
 
   private func presentedCaret(
-    _ store: DesktopShellControlStore, adapter: inout AccessKitAdapter
+    _ store: DesktopShellControlStore, adapter: inout AccessKitAdapter,
+    clippedAtBottom: Bool = false
   ) throws -> LayoutRect {
     let (snapshot, pending) = store.takeShellUpdate()
     let area = try #require(snapshot.textInputArea)
@@ -146,7 +147,14 @@ struct AccessKitTextRunSpikeTests {
     let document = try #require(update.textDocuments[editor.id])
     let run = try #require(document.layout.runs.last)
     let bounds = run.bounds
-    #expect(abs(bounds.y - area.rect.y) < 0.01)
+    if clippedAtBottom {
+      // AccessKit follows the text run. The IME candidate stays inside the editor.
+      let bottom = editor.bounds.y + editor.bounds.height
+      #expect(bounds.y + bounds.height > bottom)
+      #expect(abs(area.rect.y + area.rect.height - bottom) < 0.01)
+    } else {
+      #expect(abs(bounds.y - area.rect.y) < 0.01)
+    }
     #expect(abs(bounds.x + bounds.width - area.rect.x) < 0.01)
     if let procs = AccessKitLibraryLoader.loadBundledStatic()?.nativeProcs {
       let delivered = NativeReadback.capture(update, procs: procs)

@@ -1,7 +1,6 @@
 import Observation
 import Serena
 
-/// `@AppActor @Observable` state powering the Phase 11 SwiftUI primitives showcase scene.
 @AppActor
 @Observable
 final class PrimitivesSceneModel {
@@ -11,13 +10,40 @@ final class PrimitivesSceneModel {
   static let expandedRowHeight: Float = 48
   static let initialFocusRow = 250_042
 
-  var renderMode = "GPU"
+  enum ChartStyle: String, CaseIterable, Sendable {
+    case bars = "Bars"
+    case line = "Line"
+    case both = "Both"
+  }
+
+  enum Trend: String, CaseIterable, Sendable {
+    case rising = "Rising"
+    case mixed = "Mixed"
+    case falling = "Falling"
+  }
+
+  var chartStyle = ChartStyle.both
   var exposure = 72.0
-  var antialiasing = true
+  var highlightPeak = true
   var stickyHeaders = true
-  var quality = "Balanced"
-  var layerCount = 6
-  var lastOpenedURL: String?
+  var trend = Trend.mixed
+  var sampleCount = 10
+
+  private static let readings: [Float] = [
+    0.34, 0.52, 0.44, 0.68, 0.58, 0.86, 0.96, 0.74,
+    0.62, 0.81, 0.65, 0.41, 0.48, 0.72, 0.84, 0.56,
+  ]
+  static let sampleRange = 3...readings.count
+
+  var samples: [Float] {
+    let scale = Float(exposure / 100)
+    let values = Self.readings.prefix(sampleCount).map { $0 * scale }
+    switch trend {
+    case .rising: return values.sorted()
+    case .mixed: return values
+    case .falling: return values.sorted(by: >)
+    }
+  }
 
   let editorController: TextFieldController
   let secretController: TextFieldController
@@ -26,11 +52,10 @@ final class PrimitivesSceneModel {
 
   init() {
     self.editorController = TextFieldController(
-      text: "Line 1: Multi-line SerenaEdit buffer\n"
-        + "Line 2: Caret, selection & undo ready\n"
-        + "Line 3: Select this line to edit"
+      text: "Compare the peaks in the line and bar charts.\n"
+        + "Check the first sample at low exposure."
     )
-    self.secretController = TextFieldController(text: "serena-p11-key")
+    self.secretController = TextFieldController(text: "sample-token")
     self.sections = [
       ListSectionDescriptor(
         id: "sec-telemetry",
@@ -100,155 +125,198 @@ final class PrimitivesSceneModel {
   }
 }
 
-/// Phase 11 SwiftUI-grade primitives showcase laid out in a cohesive 800x600 dashboard grid.
 struct PrimitivesShowcaseView: View {
   @Bindable var model: PrimitivesSceneModel
   @Environment(\.theme) private var theme
+  @Environment(\.viewportSize) private var viewport
 
   var body: some View {
-    GridView(
-      columns: [.fr(1.0), .fr(1.0)],
-      rows: [.auto, .fr(1.0)],
-      rowGap: 8,
-      columnGap: 10
-    ) {
-      headerBar(theme: theme)
-      leftControlsAndInputsCard(theme: theme)
-      VStack(alignment: .leading, spacing: 8) {
-        PrimitivesShapesCard(theme: theme)
-          .fillCrossAxis()
-        PrimitivesCanvasCard(model: model, theme: theme)
-          .fillCrossAxis()
-        PrimitivesMillionListCard(model: model, theme: theme)
-          .fillCrossAxis()
+    VStack(alignment: .leading, spacing: 10) {
+      header.flexShrink(0)
+      if viewport.x < 700 || viewport.y < 530 {
+        ScrollView(.vertical) {
+          if viewport.x < 700 {
+            VStack(alignment: .leading, spacing: 10) {
+              controls
+              PrimitivesCanvasCard(model: model, theme: theme)
+                .fillCrossAxis()
+              textInputs
+              PrimitivesShapesCard(theme: theme)
+                .fillCrossAxis()
+              PrimitivesMillionListCard(model: model, theme: theme)
+                .fillCrossAxis()
+                .frame(height: 264)
+            }
+            .fillCrossAxis()
+          } else {
+            dashboard.frame(height: 468)
+          }
+        }
+        .frame(minHeight: 0)
+        .flexGrow(1)
+        .flexShrink(1)
+        .fillCrossAxis()
+        .id("primitives-scroll")
+      } else {
+        dashboard.flexGrow(1)
       }
     }
     .padding(10)
     .frame(width: .percent(1.0), height: .percent(1.0))
     .background(theme.palette.canvas)
     .id("primitives-root")
-    .accessibilityLabel("Phase 11 Primitives Showcase")
+    .accessibilityLabel("Component Showcase")
   }
 
   @AppActor
-  private func headerBar(theme: Theme) -> some View {
-    let scheme = theme.colorScheme == .dark ? "Dark" : "Light"
-    let statusText =
-      if let opened = model.lastOpenedURL {
-        "\(scheme) • \(model.renderMode) • \(opened)"
-      } else {
-        "\(scheme) • \(model.renderMode) • \(model.layerCount)L"
-      }
-    return HStack(alignment: .center, spacing: 8) {
-      Text("SERENA UI")
-        .font(theme.typography.caption)
-        .fontWeight(.semiBold)
-        .foregroundStyle(theme.palette.accent)
-        .padding(horizontal: 6, vertical: 2)
-        .background(theme.palette.accentSubtle)
-        .cornerRadius(theme.radii.xs)
-        .flexShrink(0)
-      Text("Serena controls & 1M-row variable list")
-        .font(theme.typography.callout)
-        .fontWeight(.semiBold)
+  private var header: some View {
+    HStack(alignment: .center, spacing: 8) {
+      Text(viewport.x < 320 ? "Showcase" : "Component Showcase")
+        .lineLimit(1)
+        .font(.system(size: 17, weight: .semiBold))
         .foregroundStyle(theme.palette.foreground)
         .accessibilityRole(.heading)
+        .id("primitives-title")
       Spacer()
-      Text(statusText)
-        .lineLimit(1)
-        .font(theme.typography.mono)
-        .fontSize(11)
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .fixedSize(horizontal: true, vertical: false)
-        .flexShrink(0)
+      Link(
+        "View source",
+        destination: "https://github.com/vercel-labs/serena/tree/main/Examples/SerenaShowcase"
+      )
+      .font(theme.typography.callout)
+      .lineLimit(1)
+      .flexShrink(0)
+      .id("primitives-spec-docs")
     }
-    .gridSpan(columns: 2)
-    .padding(horizontal: 10, vertical: 6)
-    .background(theme.palette.surface)
-    .border(theme.palette.border, width: 1)
-    .cornerRadius(theme.radii.md)
+    .padding(horizontal: 4)
+    .frame(height: 32)
+    .fillCrossAxis()
     .id("primitives-header")
   }
 
   @AppActor
-  private func leftControlsAndInputsCard(theme: Theme) -> some View {
-    let modeOptions = [
-      PickerOption(value: "GPU", label: "GPU"),
-      PickerOption(value: "Metal", label: "Metal"),
-      PickerOption(value: "Ref", label: "CPU Ref"),
-    ]
-    let qualityOptions = [
-      RadioOption(value: "Fast", label: "Fast"),
-      RadioOption(value: "Balanced", label: "Balanced"),
-      RadioOption(value: "Ultra", label: "Ultra"),
-    ]
-    // Each radio option sizes its hit target from the label, not the group's outer frame.
-    var controlLabel = theme.typography.body
-    controlLabel.lineHeightMultiple = 1.5
-    return VStack(alignment: .leading, spacing: 7) {
-      Label("Controls & Inputs", badge: "UI")
-      Picker("Pipeline", selection: $model.renderMode, options: modeOptions)
-        .pickerStyle(.segmented)
-      Slider(value: $model.exposure, in: 0...100, step: 1) {
-        Text("Exposure (\(Int(model.exposure))%)")
+  private var dashboard: some View {
+    GridView(
+      columns: [.points(min(464, (viewport.x - 30) * 0.5)), .fr(1)],
+      rows: [.auto, .fr(1)],
+      rowGap: 10,
+      columnGap: 10
+    ) {
+      controls
+      VStack(alignment: .leading, spacing: 10) {
+        PrimitivesShapesCard(theme: theme)
+          .fillCrossAxis()
+        PrimitivesCanvasCard(model: model, theme: theme)
+          .fillCrossAxis()
+      }
+      textInputs
+      PrimitivesMillionListCard(model: model, theme: theme)
+    }
+    .fillCrossAxis()
+  }
+
+  @AppActor
+  private var controls: some View {
+    let styles = PrimitivesSceneModel.ChartStyle.allCases.map {
+      PickerOption(value: $0, label: $0.rawValue)
+    }
+    let trends = PrimitivesSceneModel.Trend.allCases.map {
+      RadioOption(value: $0, label: $0.rawValue)
+    }
+    return VStack(alignment: .leading, minimumSpacing: 14) {
+      Text("Display")
+        .fontWeight(.semiBold)
+        .accessibilityRole(.heading)
+      HStack(alignment: .center) {
+        Text("Chart")
+        Spacer()
+        Picker("Chart", selection: $model.chartStyle, options: styles)
+          .pickerStyle(.segmented)
+          .frame(width: min(225, viewport.x - 110))
+          .id("primitives-chart-style")
       }
       .fillCrossAxis()
-      HStack(alignment: .center, spacing: 14) {
-        Checkbox("SDF AA", isOn: $model.antialiasing)
-          .id("primitives-antialiasing")
-        Checkbox("Sticky Headers", isOn: $model.stickyHeaders)
+      HStack(alignment: .center, spacing: 0) {
+        Text("Trend")
+        Spacer()
+        RadioGroup(
+          options: trends, selection: $model.trend, axis: .horizontal,
+          spacing: viewport.x < 300 ? 6 : 12
+        )
+        .id("primitives-trend")
+        .accessibilityLabel("Trend")
+      }
+      .fillCrossAxis()
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .center) {
+          Text("Exposure")
+          Spacer()
+          Text("\(Int(model.exposure))%")
+            .foregroundStyle(theme.palette.foregroundMuted)
+        }
+        .fillCrossAxis()
+        Slider(value: $model.exposure, in: 0...100, step: 1)
+          .fillCrossAxis()
+          .id("primitives-exposure")
+          .accessibilityLabel("Exposure")
+      }
+      .fillCrossAxis()
+      Stepper("Samples", value: $model.sampleCount, in: PrimitivesSceneModel.sampleRange)
+        .fillCrossAxis()
+        .id("primitives-samples")
+      HStack(alignment: .center, spacing: 16) {
+        Checkbox("Highlight peak", isOn: $model.highlightPeak)
+          .id("primitives-highlight-peak")
+        Checkbox("Pin headers", isOn: $model.stickyHeaders)
           .id("primitives-sticky-headers")
       }
-      .font(controlLabel)
-      RadioGroup(
-        options: qualityOptions, selection: $model.quality, axis: .horizontal, spacing: 12
-      )
-      .font(controlLabel)
-      .id("primitives-quality")
-      .accessibilityLabel("Quality")
-      HStack(alignment: .center, spacing: 8) {
-        Stepper("Layers", value: $model.layerCount, in: 1...16)
-        Spacer()
-        Link("Spec Docs", destination: "https://serena.dev/docs") { url in
-          model.lastOpenedURL = url
-        }
-        .font(controlLabel)
-        .id("primitives-spec-docs")
-      }
-      .fillCrossAxis()
-      HStack(alignment: .center, spacing: 12) {
-        ProgressView("Sync \(Int(model.exposure))%", value: model.exposure, total: 100.0)
-          .flexGrow(1)
-        ProgressView("Live", phase: 0.25)
-      }
-      .fillCrossAxis()
-      Divider()
-      Text("Multi-line TextEditor")
-        .font(theme.typography.caption)
-        .foregroundStyle(theme.palette.foregroundMuted)
-      TextEditor(
-        controller: model.editorController,
-        placeholder: "Type multi-line notes...",
-        minHeight: 74,
-        lineHeight: 17,
-        label: "Multi-line Notes"
-      )
-      .fillCrossAxis()
-      .frame(height: 82)
-      .background(theme.palette.surfaceSubtle)
-      .id("primitives-text-editor")
-      Text("Masked SecureField")
-        .font(theme.typography.caption)
-        .foregroundStyle(theme.palette.foregroundMuted)
-      SecureField("Enter API token", controller: model.secretController, label: "API Token")
-        .fillCrossAxis()
-        .background(theme.palette.surfaceSubtle)
-        .id("primitives-secure-field")
     }
-    .padding(10)
+    .font(.system(size: 13))
+    .padding(horizontal: 14, vertical: 10)
+    .fillCrossAxis()
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-controls-card")
+  }
+
+  @AppActor
+  private var textInputs: some View {
+    let count = model.editorController.text.count
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .center) {
+        Text("Notes")
+          .fontWeight(.semiBold)
+          .accessibilityRole(.heading)
+        Spacer()
+        Text(count == 1 ? "1 character" : "\(count) characters")
+          .font(theme.typography.caption)
+          .foregroundStyle(theme.palette.foregroundMuted)
+      }
+      .fillCrossAxis()
+      TextEditor(
+        controller: model.editorController,
+        placeholder: "Write your notes…",
+        minHeight: 78,
+        lineHeight: 18,
+        label: "Notes"
+      )
+      .frame(height: viewport.x < 700 ? 116 : 78)
+      .fillCrossAxis()
+      .flexGrow(1)
+      .flexShrink(1)
+      .id("primitives-text-editor")
+      Text("API token")
+        .foregroundStyle(theme.palette.foregroundMuted)
+      SecureField("Enter a token", controller: model.secretController, label: "API token")
+        .fillCrossAxis()
+        .id("primitives-secure-field")
+    }
+    .font(.system(size: 13))
+    .padding(horizontal: 14, vertical: 10)
+    .fillCrossAxis()
+    .background(theme.palette.surface)
+    .border(theme.palette.border, width: 1)
+    .cornerRadius(theme.radii.md)
+    .id("primitives-inputs-card")
   }
 }

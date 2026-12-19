@@ -1,4 +1,4 @@
-internal import SerenaA11y
+private import SerenaA11y
 internal import SerenaCore
 private import SerenaEdit
 internal import SerenaHostSPI
@@ -101,7 +101,6 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
     let nodeID = nodePath.nodeID
-    let isFocused = session.focusedNodeID == SemanticNodeID(nodeID.rawValue)
 
     let (currentText, textSpans, selectionRange, editBinding) = resolveEditState(
       nodePath: nodePath,
@@ -112,12 +111,6 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     var finalPatch = merged
     finalPatch.value = currentText
     finalPatch.textSelection = selectionRange
-    if !finalPatch.assigned.contains(.border) {
-      let borderW: Float = isFocused ? 2.0 : 1.0
-      finalPatch.visual.borderColor = isFocused ? theme.palette.focusRing : theme.palette.border
-      finalPatch.visual.borderWidth = borderW
-      finalPatch.layout.border = .all(borderW)
-    }
 
     let children: [LoweredNode]
     let mappings: [EditableLeafMapping]
@@ -176,16 +169,13 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     if let height = hooks.maxHeight, height.isFinite {
       base.layout.maxHeight = .points(max(height, minHeight))
     }
-    let bleed = hooks.bleed.isFinite ? max(0, hooks.bleed) : 0
+    // Keep the first and last insertion points inside the scroll clip.
+    let inset = hooks.bleed.isFinite ? max(1, hooks.bleed) : 1
     base.layout.minHeight = .points(minHeight)
-    base.layout.padding = EdgeInsets(
-      top: theme.spacing.sm + bleed,
-      leading: theme.spacing.md,
-      bottom: theme.spacing.sm + bleed,
-      trailing: theme.spacing.md
-    )
+    base.layout.padding = EdgeInsets(top: inset, leading: 5, bottom: inset, trailing: 5)
     base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
-    base.visual.cornerRadius = theme.radii.sm
+    base.focusEffectDisabled = true
+    base.assigned.insert(.focusEffectDisabled)
     base.visual.clipToBounds = true
     base.scrollEnabled = true
     base.scrollAxisLock = ScrollAxisLock.vertical

@@ -94,6 +94,7 @@ internal enum ScrollRuntimeCoordinator {
     var snapChildNodeIDs: [NodeID] = []
     var handledIndicators = false
     var isIndexedList = false
+    var scrollDisabled = false
     var onListCommand: (@AppActor (ScrollPosition) -> SIMD2<Double>?)?
     var observers: [(path: StructuralPath, eval: ObserverEval)] = []
     var lastValues: [StructuralPath: any Sendable] = [:]

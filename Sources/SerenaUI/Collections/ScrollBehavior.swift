@@ -127,6 +127,7 @@ extension ScrollLayoutHelpers {
     guard session.isCommit else { return }
     let layer = session.environmentLayer
     let bucket = session.scrollHost
+    bucket.scrollRegistrations[id]?.scrollDisabled = options.disabled
     if let callback = options.phaseChange {
       bucket.scrollRegistrations[id]?.phaseChange = { before, after in
         layer.withCurrent { callback(before, after) }
@@ -141,6 +142,7 @@ extension LoweredNode {
   fileprivate var hasLiveGeometry: Bool {
     geometryReaderReport != nil || !geometryChangeObservers.isEmpty
       || action?.interactionExtras?.inputHandlers.hasHover == true || action?.hasHover == true
+      || action?.interactionExtras?.inputHandlers.repeatsPress == true
       || children.contains(where: { $0.hasLiveGeometry })
   }
 }

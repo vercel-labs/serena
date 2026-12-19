@@ -12,6 +12,7 @@ private import SerenaText
 /// `onEditingChanged` drag lifecycle, keyboard/semantic adjustment, and lock-free `Live<Float>`.
 public struct Slider<Label: View, ValueLabel: View>: View {
   private let doubleBinding: Binding<Double>
+  private let inBindingPrecision: @Sendable (Double) -> Double
   internal let bounds: ClosedRange<Double>
   internal let step: Double?
   internal let ticks: [Double]
@@ -44,6 +45,7 @@ public struct Slider<Label: View, ValueLabel: View>: View {
       get: { Double(value.wrappedValue) },
       set: { value.wrappedValue = V($0) }
     )
+    self.inBindingPrecision = { Double(V($0)) }
     self.bounds = doubleBounds
     self.step = ControlMath.sanitizeStep(step.map { Double($0) })
     self.ticks = ticks.compactMap { raw in
@@ -105,244 +107,117 @@ public struct Slider<Label: View, ValueLabel: View>: View {
   @AppActor
   public var body: some View {
     let disabled = !isEnabled
-    let binding = doubleBinding
-    let current = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: step)
-    let frac = ControlMath.fraction(for: current, in: bounds)
-    liveProgress?.set(frac)
-    let trackH: Float =
-      switch controlSize {
-      case .mini: 16
-      case .small: 18
-      case .regular: 24
-      case .large: 28
-      }
-    let barH: Float =
-      switch controlSize {
-      case .mini: 3
-      case .small, .regular: 4
-      case .large: 5
-      }
-    let thumbD = trackH * 0.72
-    let activeColor = disabled ? theme.palette.foregroundSubtle : theme.palette.accent
-    let horizontalFormRow = isInForm && Label.self != EmptyView.self
-
+    let current = snapped(doubleBinding.wrappedValue)
+    let span = bounds.upperBound - bounds.lowerBound
+    let fraction = span > 0 ? (current - bounds.lowerBound) / span : 0
+    liveProgress?.set(Float(fraction))
+    let metrics = SliderMetrics(controlSize)
+    let track = SliderTrack(
+      metrics: metrics, fraction: fraction, ticks: tickFractions,
+      disabled: disabled || span == 0, editing: onEditingChanged,
+      publish: { publish(bounds.lowerBound + $0 * span) }
+    )
+    let foreground = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
     let content: AnyView
-    if horizontalFormRow {
-      let trackSection = trackWithOptionalValueLabels(
-        trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor
-      )
-      .frame(width: 180)
-      .flexShrink(0)
-      .updatingStyle { patch in
-        if !disabled { attachPointerInteraction(binding: binding, to: &patch) }
-      }
+    if isInForm && Label.self != EmptyView.self {
       content = AnyView(
         HStack(alignment: .center, spacing: theme.spacing.sm) {
-          labelView
-            .foregroundStyle(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+          labelView.foregroundStyle(foreground)
           Spacer()
-          trackSection
+          labeledTrack(track).frame(width: 180).flexShrink(0)
         }
         .fillCrossAxis()
       )
     } else {
       content = AnyView(
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xs / 2) {
           if Label.self != EmptyView.self {
-            labelView
-              .font(theme.typography.callout)
-              .foregroundStyle(
-                disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
-              )
+            labelView.font(theme.typography.callout).foregroundStyle(foreground)
           }
-          trackWithOptionalValueLabels(
-            trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor
-          )
+          labeledTrack(track)
         }
-        .frame(minWidth: 160)
+        .frame(minWidth: metrics.knob.x)
+        .fillCrossAxis()
+        .flexShrink(0)
       )
     }
-
-    return
+    let control =
       content
       .controlSemantics(
-        role: .slider,
-        label: inferredLabel,
-        value: ControlMath.formatNumber(current),
-        disabled: disabled,
-        focusable: !disabled
+        role: .slider, label: inferredLabel, value: ControlMath.formatNumber(current),
+        disabled: disabled, focusable: !disabled
       )
       .updatingStyle { patch in
         guard !disabled else { return }
-        if !horizontalFormRow {
-          attachPointerInteraction(binding: binding, to: &patch)
-        }
-        attachKeyboardInteractions(binding: binding, to: &patch)
-      }
-  }
-
-  @AppActor
-  private func trackWithOptionalValueLabels(
-    trackH: Float,
-    barH: Float,
-    thumbD: Float,
-    frac: Float,
-    activeColor: Color
-  ) -> some View {
-    Group {
-      if ValueLabel.self != EmptyView.self {
-        HStack(alignment: .center, spacing: theme.spacing.sm) {
-          minimumValueLabel.font(theme.typography.caption)
-          trackBody(
-            trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor
-          )
-          .flexGrow(1)
-          maximumValueLabel.font(theme.typography.caption)
-        }
-        .fillCrossAxis()
-      } else {
-        trackBody(trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor)
-      }
-    }
-  }
-
-  @AppActor
-  private func trackBody(
-    trackH: Float,
-    barH: Float,
-    thumbD: Float,
-    frac: Float,
-    activeColor: Color
-  ) -> some View {
-    let tickFractions = ticks.map { ControlMath.fraction(for: $0, in: bounds) }
-    return Box()
-      .frame(width: .percent(1.0), height: .points(trackH))
-      .overlay(alignment: .leading) {
-        Box()
-          .frame(width: .percent(1.0), height: .points(barH))
-          .background(theme.palette.controlTrack)
-          .cornerRadius(barH * 0.5)
-          .overlay(alignment: .leading) {
-            if frac > 0 {
-              Box()
-                .frame(width: .percent(frac), height: .points(barH))
-                .background(activeColor)
-                .cornerRadius(barH * 0.5)
-            }
+        patch.onIncrement = { adjust(1) }
+        patch.onDecrement = { adjust(-1) }
+        patch.onKeyDown = { key in
+          switch key.code {
+          case .arrowRight, .arrowUp: adjust(1)
+          case .arrowLeft, .arrowDown: adjust(-1)
+          case .home: publish(bounds.lowerBound)
+          case .end: publish(bounds.upperBound)
+          default: return false
           }
-      }
-      .overlay(alignment: .leading) {
-        if !tickFractions.isEmpty {
-          tickOverlay(fractions: tickFractions, trackH: trackH)
+          return true
         }
       }
-      .overlay(alignment: .leading) {
-        HStack(alignment: .center, spacing: 0) {
-          Box().flexGrow(frac)
-          Box()
-            .frame(width: thumbD, height: thumbD)
-            .flexShrink(0)
-            .background(theme.palette.controlThumb)
-            .border(theme.palette.borderStrong, width: 1)
-            .cornerRadius(thumbD * 0.5)
-          Box().flexGrow(max(1.0 - frac, 0.0))
-        }
-        .frame(width: .percent(1.0), height: .points(trackH))
+    return AdjustableControl(content: control, part: .slider)
+  }
+
+  @ViewBuilder
+  @AppActor
+  private func labeledTrack(_ track: SliderTrack) -> some View {
+    if ValueLabel.self != EmptyView.self {
+      HStack(alignment: .center, spacing: theme.spacing.sm) {
+        minimumValueLabel.font(theme.typography.caption).flexShrink(0)
+        track.flexGrow(1)
+        maximumValueLabel.font(theme.typography.caption).flexShrink(0)
       }
+      .fillCrossAxis()
+    } else {
+      track
+    }
+  }
+
+  private var tickFractions: [Float] {
+    if !ticks.isEmpty { return ticks.map { ControlMath.fraction(for: $0, in: bounds) } }
+    guard let step else { return [] }
+    let count = (bounds.upperBound - bounds.lowerBound) / step
+    guard count >= 1 && count <= 100 else { return [] }
+    return (0...Int(count)).map { Float(Double($0) / count) }
+  }
+
+  private func snapped(_ value: Double) -> Double {
+    let clamped = ControlMath.clampAndSnap(value, in: bounds, step: step)
+    return bounds.upperBound - value < abs(value - clamped) ? bounds.upperBound : clamped
   }
 
   @AppActor
-  private func tickOverlay(fractions: [Float], trackH: Float) -> some View {
-    let tickColor = theme.palette.borderStrong
-    var segments: [(gap: Float, hasTick: Bool)] = []
-    var prev: Float = 0.0
-    for f in fractions {
-      segments.append((gap: max(f - prev, 0.0), hasTick: true))
-      prev = f
-    }
-    segments.append((gap: max(1.0 - prev, 0.0), hasTick: false))
-    return HStack(alignment: .center, spacing: 0) {
-      ForEach(Array(segments.enumerated()), id: \.offset) { pair in
-        if pair.element.gap > 0 {
-          Box().flexGrow(pair.element.gap)
-        }
-        if pair.element.hasTick {
-          Box()
-            .frame(width: 2, height: max(trackH * 0.42, 6))
-            .flexShrink(0)
-            .background(tickColor)
-            .cornerRadius(1)
-        }
-      }
-    }
-    .frame(width: .percent(1.0), height: .points(trackH))
+  private func publish(_ value: Double) {
+    let next = snapped(value)
+    if doubleBinding.wrappedValue != inBindingPrecision(next) { doubleBinding.wrappedValue = next }
+    liveProgress?.set(ControlMath.fraction(for: next, in: bounds))
   }
 
   @AppActor
-  private func attachPointerInteraction(binding: Binding<Double>, to patch: inout StylePatch) {
-    let range = bounds
-    let stepVal = step
-    let live = liveProgress
-    let editing = onEditingChanged
-    let publish: @AppActor (Double) -> Void = { raw in
-      let next = ControlMath.clampAndSnap(raw, in: range, step: stepVal)
-      binding.wrappedValue = next
-      live?.set(ControlMath.fraction(for: next, in: range))
-    }
-    patch.onPointer = { event, rect in
-      switch event.phase {
-      case .down:
-        guard (event.button ?? .primary) == .primary else { return }
-        editing(true)
-        guard rect.x.isFinite, rect.width.isFinite, rect.width > 0, event.position.x.isFinite else {
+  private func adjust(_ direction: Double) {
+    let current = snapped(doubleBinding.wrappedValue)
+    let span = bounds.upperBound - bounds.lowerBound
+    if let step, direction < 0, current == bounds.upperBound {
+      // The last interval can be shorter than a whole step.
+      let units = (span / step).rounded(.up)
+      if units.isFinite {
+        let candidate = bounds.lowerBound + max(0, units - 1) * step
+        // A near-integral quotient can round the preceding tick onto the upper
+        // endpoint, especially for Float bindings promoted to Double.
+        if inBindingPrecision(candidate) < current {
+          publish(candidate)
           return
         }
-        let t = min(max(Double((event.position.x - rect.x) / rect.width), 0.0), 1.0)
-        publish(range.lowerBound + t * (range.upperBound - range.lowerBound))
-      case .moved:
-        if let btn = event.button, btn != .primary { return }
-        guard rect.x.isFinite, rect.width.isFinite, rect.width > 0, event.position.x.isFinite else {
-          return
-        }
-        let t = min(max(Double((event.position.x - rect.x) / rect.width), 0.0), 1.0)
-        publish(range.lowerBound + t * (range.upperBound - range.lowerBound))
-      case .up, .cancelled:
-        if event.phase == .up, let btn = event.button, btn != .primary { return }
-        editing(false)
-      case .entered, .exited:
-        break
       }
     }
-  }
-
-  @AppActor
-  private func attachKeyboardInteractions(binding: Binding<Double>, to patch: inout StylePatch) {
-    let range = bounds
-    let stepVal = step
-    let live = liveProgress
-    let delta = stepVal ?? ((range.upperBound - range.lowerBound) * 0.05)
-    let publish: @AppActor (Double) -> Void = { raw in
-      let next = ControlMath.clampAndSnap(raw, in: range, step: stepVal)
-      binding.wrappedValue = next
-      live?.set(ControlMath.fraction(for: next, in: range))
-    }
-    patch.onIncrement = {
-      publish(ControlMath.clampAndSnap(binding.wrappedValue, in: range, step: stepVal) + delta)
-    }
-    patch.onDecrement = {
-      publish(ControlMath.clampAndSnap(binding.wrappedValue, in: range, step: stepVal) - delta)
-    }
-    patch.onKeyDown = { key in
-      let cur = ControlMath.clampAndSnap(binding.wrappedValue, in: range, step: stepVal)
-      switch key.code {
-      case .arrowRight: publish(cur + delta)
-      case .arrowLeft: publish(cur - delta)
-      case .home: publish(range.lowerBound)
-      case .end: publish(range.upperBound)
-      default: return false
-      }
-      return true
-    }
+    publish(current + direction * (step ?? (span * 0.05)))
   }
 }
 
@@ -353,10 +228,6 @@ public struct Checkbox: View {
   internal let title: String
   internal let isOn: Binding<Bool>
   internal let isDisabled: Bool
-  @Environment(\.theme) private var theme
-  @Environment(\.isEnabled) private var isEnabled
-  @Environment(\.controlSize) private var controlSize
-
   public init(_ title: String, isOn: Binding<Bool>, disabled: Bool = false) {
     self.title = title
     self.isOn = isOn
@@ -365,53 +236,6 @@ public struct Checkbox: View {
 
   @AppActor
   public var body: some View {
-    let disabled = isDisabled || !isEnabled
-    let checked = isOn.wrappedValue
-    let s: Float =
-      switch controlSize {
-      case .mini: 14
-      case .small: 16
-      case .regular: 18
-      case .large: 22
-      }
-    let fillColor: Color =
-      checked
-      ? (disabled ? theme.palette.foregroundSubtle : theme.palette.accent)
-      : (disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
-    var prims: [CanvasPrimitive] = [
-      .rect(
-        origin: .zero,
-        size: SIMD2(s, s),
-        fill: fillColor,
-        borderColor: checked ? fillColor : theme.palette.borderStrong,
-        borderWidth: 1.5,
-        cornerRadii: SIMD4(repeating: 4)
-      )
-    ]
-    if checked {
-      let sw = max(s * 0.12, 1.8)
-      let p1 = SIMD2(s * 0.43, s * 0.72)
-      let fg = theme.palette.foregroundOnAccent
-      prims.append(.line(from: SIMD2(s * 0.24, s * 0.52), to: p1, width: sw, color: fg))
-      prims.append(.line(from: p1, to: SIMD2(s * 0.78, s * 0.30), width: sw, color: fg))
-    }
-    let binding = isOn
-    let pressAction: (@AppActor () -> Void)? =
-      disabled ? nil : { @AppActor in binding.wrappedValue.toggle() }
-    return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      Box().frame(width: s, height: s).flexShrink(0).canvasPrimitives(prims)
-      Text(title).foregroundStyle(
-        disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
-      )
-    }
-    .controlSemantics(
-      role: .checkbox,
-      label: title,
-      value: checked ? "checked" : "unchecked",
-      checked: checked,
-      disabled: disabled,
-      focusable: !disabled,
-      onPress: pressAction
-    )
+    Toggle(title, isOn: isOn).toggleStyle(.checkbox).disabled(isDisabled)
   }
 }
