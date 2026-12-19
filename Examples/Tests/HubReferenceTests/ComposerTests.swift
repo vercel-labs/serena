@@ -132,6 +132,121 @@ struct ComposerTests {
 }
 
 extension ComposerTests {
+  @Test("Send keeps its name and frame through hints and delivers each enabled action once")
+  func sendMessage() async throws {
+    let model = ReferenceEditor()
+    var messages: [String] = []
+    let session = try await HeadlessSession(width: 320, height: 220, scale: 2, theme: .dark) {
+      ComposerView(model: model) { text, _ in messages.append(text) }
+        .environment(\.reduceTransparency, true)
+    }
+    let host = session.host
+    let key = "composer.send"
+    try #require(try await session.focus(id: "composer.editor"))
+    let editor = try #require(host.focusedNodeID)
+    let empty = try #require(host.semanticTree.node(forKey: key))
+    #expect(empty.label == "Send message" && empty.role == .button)
+    #expect(empty.bounds.size == [60, 30])
+    #expect(empty.states.contains(.disabled) && !empty.isFocusable)
+    #expect(try await !session.press(id: key))
+    try await session.type("First")
+    for hints in [false, true, false, true] {
+      try await host.dispatch(.modifiersChanged(hints ? .primaryEditing : []))
+      _ = try await host.commitAndRender()
+      let tree = host.semanticTree
+      let send = try #require(tree.node(forKey: key))
+      let buttons = tree.nodes(withRole: .button).filter { $0.label == "Send message" }
+      #expect(buttons.map(\.id) == [send.id])
+      #expect(send.supportedActions.contains(.press) && send.isFocusable)
+      #expect(send.bounds == empty.bounds)
+      let hint = KeyModifiers.primaryEditing == .meta ? "⌘↵" : "⌃↵"
+      #expect(tree.nodes(withRole: .text).contains { $0.label == (hints ? hint : "Send") })
+      #expect(host.focusedNodeID == editor)
+      #expect(messages.isEmpty)
+    }
+    try await session.key(.enter, modifiers: .primaryEditing)
+    #expect(messages == ["First"])
+    #expect(!model.canSend && model.controller.text.isEmpty)
+    #expect(host.semanticTree.node(forKey: key)?.states.contains(.disabled) == true)
+    try await host.dispatch(.modifiersChanged([]))
+    try await session.type("Second")
+    let bounds = try #require(host.semanticTree.node(forKey: key)?.bounds)
+    try await session.click(at: bounds.origin + [4, 15])
+    #expect(host.focusedNodeID == editor && model.isFocused)
+    #expect(messages == ["First", "Second"])
+    #expect(try await !session.press(id: key))
+  }
+
+  @Test("The toolbar preserves editor selection and protects marked text from Send")
+  func sendDuringComposition() async throws {
+    let model = ReferenceEditor()
+    var messages: [String] = []
+    let session = try await HeadlessSession(width: 380, height: 240) {
+      ComposerView(model: model) { text, _ in messages.append(text) }
+    }
+    let host = session.host
+    let controller = model.controller
+    try #require(try await session.focus(id: "composer.editor"))
+    let editor = try #require(host.focusedNodeID)
+    try await session.type("Draft")
+    try await session.key(.a, modifiers: .primaryEditing)
+    let selection = controller.selection
+    #expect(selection.range == 0..<5)
+    func clickTool(_ label: String) async throws {
+      let buttons = host.semanticTree.nodes(withRole: .button)
+      let bounds = try #require(buttons.first { $0.label == label }?.bounds)
+      try await session.click(at: bounds.origin + bounds.size / 2)
+    }
+    try await clickTool("Indent")
+    #expect(controller.edit.blocks.first?.quoteDepth == 1)
+    #expect(host.focusedNodeID == editor && controller.selection == selection)
+    try await host.dispatch(.ime(.preedit("かな", 0..<3)))
+    _ = try await host.commitAndRender()
+    let marked = try #require(controller.edit.imeState.markedRange)
+    let clause = controller.selection
+    #expect(!model.canSend)
+    #expect(try await !session.press(id: "composer.send"))
+    for label in ["Outdent", "Send message"] {
+      try await clickTool(label)
+      #expect(controller.edit.imeState.markedRange == marked)
+      #expect(controller.edit.blocks.first?.quoteDepth == 1)
+      #expect(controller.selection == clause)
+      #expect(host.focusedNodeID == editor)
+      #expect(messages.isEmpty)
+    }
+    try await host.dispatch(.ime(.commit("仮名")))
+    #expect(try await session.press(id: "composer.send"))
+    #expect(messages == ["> 仮名"])
+  }
+
+  @Test("A disabled toolbar action preserves focus only on its own visible hit area")
+  func disabledToolbarFocus() async throws {
+    var count = 0
+    let controller = TextFieldController(text: "Draft")
+    let session = try await HeadlessSession(width: 240, height: 160) {
+      VStack {
+        TextField("Message", controller: controller).id("editor")
+        Button("Send") { count += 1 }
+          .disabled().id("visible").nonFocusStealingInteractive()
+        ZStack {
+          Button("Send") { count += 1 }
+            .disabled().id("covered").nonFocusStealingInteractive()
+          Button("Other") { count += 1 }
+            .disabled().id("cover")
+        }
+      }
+    }
+    try #require(try await session.focus(id: "editor"))
+    let editor = try #require(session.host.focusedNodeID)
+    for key in ["visible", "cover"] {
+      let bounds = try #require(session.host.semanticTree.node(forKey: key)?.bounds)
+      try await session.click(at: bounds.origin + bounds.size / 2)
+      #expect(session.host.focusedNodeID == (key == "visible" ? editor : nil))
+      #expect(try await !session.press(id: key))
+      #expect(count == 0)
+    }
+  }
+
   @Test("Paste prefers files over thumbnails and preserves rich data with a removable draft")
   func paste() async throws {
     let model = ReferenceEditor()

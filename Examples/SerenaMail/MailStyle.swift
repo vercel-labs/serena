@@ -1,4 +1,5 @@
 import Serena
+import SerenaKit
 
 func mailColor(_ rgb: UInt32) -> Color {
   .srgb(
@@ -72,20 +73,18 @@ struct MailSendButton: View {
   let id: String
   var title = "Send"
   let action: @AppActor () -> Void
-  @Environment(\.theme) private var theme
 
   var body: some View {
+    let radius: Float = 8
     Button(action: action) {
       HStack(alignment: .center, spacing: 7) {
         Image(systemName: "paperplane", size: 14)
         Text(title).font(.system(size: 13, weight: .semiBold))
       }
-      .foregroundStyle(theme.palette.foregroundOnAccent)
       .padding(horizontal: 15, vertical: 8)
-      .background(theme.palette.accent)
-      .cornerRadius(8)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(ActionButtonStyle(cornerRadius: radius))
+    .cornerRadius(radius)
     .cursor(.pointer)
     .flexShrink(0)
     .id(id)

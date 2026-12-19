@@ -30,13 +30,14 @@ struct MailComposerWindowView: View {
         edit = $0
         sent = false
       })
-    ComposerForm(draft: binding, id: "mail-window", sent: sent, send: { sent = true })
-      .padding(top: safeArea.leading > 0 ? 28 : 0, leading: 0, bottom: 0, trailing: 0)
-      .frame(width: .percent(1), height: .percent(1))
-      .background(theme.mailTheme.palette.canvas)
-      .environment(\.theme, theme.mailTheme)
-      .id("mail-composer-window")
-      .accessibilityLabel("Compose message")
+    ComposerForm(
+      draft: binding, id: "mail-window", sent: sent,
+      titlebarInset: safeArea.leading > 0 ? 28 : 0, send: { sent = true }
+    )
+    .frame(width: .percent(1), height: .percent(1))
+    .environment(\.theme, theme.mailTheme)
+    .id("mail-composer-window")
+    .accessibilityLabel("Compose message")
   }
 }
 
@@ -44,6 +45,7 @@ private struct ComposerForm: View {
   let draft: Binding<ComposeDraft>
   let id: String
   var sent = false
+  var titlebarInset: Float = 0
   var cancel: (@AppActor () -> Void)?
   let send: @AppActor () -> Void
   @Environment(\.theme) private var theme
@@ -80,7 +82,7 @@ private struct ComposerForm: View {
         .id("\(id)-body")
         .accessibilityLabel("Message body")
     }
-    .padding(24)
+    .padding(top: 24 + titlebarInset, leading: 24, bottom: 24, trailing: 24)
     .background(theme.palette.canvas)
   }
 

@@ -217,6 +217,11 @@ private struct FocusPreservingControl<Content: View>: PrimitiveView, ViewLowerab
   ) -> [LoweredNode] {
     var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
     func mark(_ node: inout LoweredNode) {
+      // A disabled button has no activation callback but still owns its focus policy.
+      if node.action == nil && node.semantic.states.contains(.disabled) {
+        node.action = ActionRecord(
+          nodeID: node.descriptor.id, key: node.semantic.key, disabled: true, scrollEnabled: false)
+      }
       node.action?.preservesFocusOnPress = true
       for idx in node.children.indices { mark(&node.children[idx]) }
     }

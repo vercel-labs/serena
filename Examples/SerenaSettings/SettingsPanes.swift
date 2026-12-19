@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaKit
 
 /// Primary Appearance settings pane showcasing visual Light/Dark/Auto mode cards, accent color
 /// swatches, portal-routed `Picker(.menu)`, ticked `Slider`, `Stepper`, compact macOS `Toggle`s,
@@ -74,9 +75,13 @@ struct AppearanceSettingsPane: View {
       Toggle("Auto-hide menu bar", isOn: $model.autoHideMenuBar)
         .frame(minHeight: 24)
         .id("settings-autohide-menubar")
-      Toggle("Reduce motion", isOn: $model.reduceMotion)
-        .frame(minHeight: 24)
-        .id("settings-reduce-motion")
+      SwitchRow(
+        "Reduce motion",
+        description: "Limit animations and movement in the interface.",
+        isOn: $model.reduceMotion
+      )
+      .switchAppearance(.outlinedWhenOff)
+      .id("settings-reduce-motion")
 
       LabeledContent {
         Text("SerenaMetal · 120 Hz")

@@ -123,7 +123,7 @@ let libraryNames = [
   "Serena", "SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender",
   "SerenaUI", "SerenaDesktop", "SerenaCode", "SerenaMarkdown", "SerenaI18n", "SerenaMermaid",
   "SerenaWebView", "SerenaTesting", "SerenaAppTooling", "SerenaInspector", "SerenaPerf",
-  "SerenaMetalInterop", "SerenaGPU", "SerenaImage", "SerenaCharts",
+  "SerenaMetalInterop", "SerenaGPU", "SerenaImage", "SerenaCharts", "SerenaKit",
 ]
 
 let stageHarfBuzz = Context.environment["SERENA_BUNDLED_HARFBUZZ"] == "1"
@@ -320,6 +320,7 @@ let package = Package(
         "SerenaUI", "SerenaRender", macOS("SerenaMacWebView"),
         .target(name: "CSerenaWebView", condition: .when(platforms: [.linux, .windows])),
       ]),
+    module("SerenaKit", ["SerenaCore", "SerenaUI"]),
     module("SerenaCharts", ["SerenaCore", "SerenaLayout", "SerenaUI"]),
     module("SerenaMermaid", ["SerenaCore", "SerenaUI"]),
     module(
@@ -446,7 +447,7 @@ let package = Package(
       [
         "SerenaDesktop", "SerenaUI", "SerenaHostSPI", "SerenaHost", "SerenaA11y",
         "SerenaAccessKit", "SerenaGPU", "SerenaRuntime", "SerenaRender", "SerenaLayout",
-        "SerenaCore", "SerenaMotion", "SerenaDesktopServices",
+        "SerenaCore", "SerenaMotion", "SerenaDesktopServices", "SerenaKit",
         macOS("SerenaMacWindow"), macOS("SerenaMacShell"),
       ]),
     tests(
@@ -482,7 +483,7 @@ let package = Package(
         "SerenaLayout", "SerenaMotion", "SerenaTesting", "SerenaAppTooling", "SerenaDesktop",
         "SerenaInspector", "SerenaUI", "SerenaHost", "SerenaHostSPI", "SerenaA11y",
         "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaCore", "SerenaEdit", "SerenaText",
-        "SerenaRef",
+        "SerenaRef", "SerenaKit",
       ]),
     tests(
       "SerenaCLIKitTests",

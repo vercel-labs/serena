@@ -219,6 +219,7 @@ swift run --package-path Examples serena-agent-workspace --window
 swift run --package-path Examples serena-hub-reference --window
 swift run --package-path Examples serena-showcase --window --inspector-sock /tmp/serena.sock
 swift run --package-path Examples serena-showcase --window --scene liquid-glass
+swift run --package-path Examples serena-showcase --window --scene kit
 
 # Capture settled screenshots without opening a window
 swift run --package-path Examples serena-trail --scene ridge --size 1280x800 --snap /tmp/trail.png --settle
@@ -231,6 +232,9 @@ swift run --package-path Examples serena-settings --scene appearance-light --the
 swift run --package-path Examples serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle
 swift run --package-path Examples serena-showcase --scene primitives --snap /tmp/showcase.png --settle
 ```
+
+The [SerenaKit comparison](Sources/Serena/Serena.docc/ControlStyles.md) opens with standard
+controls. Choose **Both** to compare the two finishes, then try **Form** or **Open sheet**.
 
 The [reference workspace](Examples/SerenaHubReference) opens a simulated 20,000-message conversation.
 Use **Replay answer** to stream a reply, switch threads to recover a draft, or select **Activity**

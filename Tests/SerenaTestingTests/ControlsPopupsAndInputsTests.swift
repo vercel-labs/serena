@@ -239,9 +239,14 @@ struct ControlsPopupsAndInputsTests {
     try await s.type("swift")
     try await s.key(.escape)
     #expect(m.popText == "swift" && !m.popOpen)
-    try await s.clickKey("pop-btn")
-    try await s.clickKey("bg-btn")
-    #expect(!m.popOpen && m.bgHits == 0)
+    #expect(s.focusedKey == "pop-btn")
+    for focusField in [false, true] {
+      try await s.clickKey("pop-btn")
+      if focusField { try await s.clickKey("pop-tf") }
+      try await s.clickKey("bg-btn")
+      #expect(!m.popOpen && m.bgHits == 0)
+      #expect(s.focusedKey == "pop-btn")
+    }
 
     try await s.clickKey("ctx-btn", button: .secondary)
     try await s.key(.arrowDown)
@@ -256,6 +261,75 @@ struct ControlsPopupsAndInputsTests {
     #expect(s.host.semanticTree.node(forKey: "ctx-btn.contextMenu") == nil && m.bgHits == 0)
     try await s.clickKey("bg-btn")
     #expect(m.bgHits == 1)
+  }
+
+  @Test("A popover owns Escape ahead of its trigger's ancestors, after IME composition")
+  @AppActor
+  func popoverEscape() async throws {
+    let model = PopupsInputsModel()
+    var parentEscapes = 0
+    let session = try await HeadlessSession(width: 640, height: 340, reducedMotion: true) {
+      PopupsScene(m: model)
+        .onKeyDown { key in
+          guard key.code == .escape else { return false }
+          parentEscapes += 1
+          return true
+        }
+    }
+    try await session.clickKey("pop-btn")
+    #expect(model.popOpen && session.focusedKey == "pop-btn")
+    try await session.key(.escape)
+    #expect(!model.popOpen && parentEscapes == 0)
+    #expect(session.focusedKey == "pop-btn")
+    try await session.key(.escape)
+    #expect(parentEscapes == 1)
+
+    try await session.clickKey("pop-btn")
+    try await session.clickKey("pop-tf")
+    try await session.host.dispatch(.ime(.preedit("かな", 0..<3)))
+    try await session.advance(by: .zero)
+    try await session.key(.escape)
+    #expect(model.popOpen && model.popText.isEmpty && parentEscapes == 1)
+    try await session.key(.escape)
+    #expect(!model.popOpen && parentEscapes == 1)
+    #expect(session.focusedKey == "pop-btn")
+
+    try await session.clickKey("pop-btn")
+    try await session.clickKey("pop-tf")
+    try #require(try await session.focus(id: "bg-btn"))
+    model.popOpen = false
+    try await session.advance(by: .zero)
+    #expect(session.focusedKey == "bg-btn")
+  }
+
+  @Test("A local popover handler gets Escape without activating a background Cancel shortcut")
+  @AppActor
+  func popoverCancelShortcut() async throws {
+    @Bindable var model = PopupsInputsModel()
+    var localEscapes = 0
+    let session = try await HeadlessSession(width: 360, height: 240, reducedMotion: true) {
+      VStack {
+        Button("Cancel") { model.bgHits += 1 }.keyboardShortcut(.cancelAction)
+        Button("Filter") { model.popOpen = true }
+          .id("filter")
+          .popover(isPresented: $model.popOpen) {
+            Button("Local") {}.id("local")
+              .onKeyDown { key in
+                guard key.code == .escape else { return false }
+                localEscapes += 1
+                return localEscapes == 1
+              }
+          }
+      }
+    }
+    try await session.clickKey("filter")
+    try #require(try await session.focus(id: "local"))
+    try await session.key(.escape)
+    #expect(model.popOpen && localEscapes == 1)
+    try await session.key(.escape)
+    #expect(!model.popOpen && localEscapes == 2 && model.bgHits == 0)
+    try await session.key(.escape)
+    #expect(model.bgHits == 1)
   }
 
   @Test("Text controls & Date/Time/Color pickers: focus, month-boundary arrows & disabled")

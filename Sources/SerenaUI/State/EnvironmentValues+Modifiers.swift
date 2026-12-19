@@ -394,6 +394,50 @@ public struct Environment<Value>: Sendable {
   }
 }
 
+/// Derives a scoped value from its enclosing environment before shadowing any keys.
+internal struct EnvironmentTransformView<Content: View>: PrimitiveView, ViewLowerable {
+  internal let shadowedKeys: [EnvironmentKeyID]
+  internal let transform: @Sendable (inout EnvironmentValues) -> Void
+  internal let provenance: SourceProvenance
+  internal let content: Content
+
+  internal init(
+    shadowedKeys: [EnvironmentKeyID],
+    content: Content,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    transform: @escaping @Sendable (inout EnvironmentValues) -> Void
+  ) {
+    self.shadowedKeys = shadowedKeys
+    self.transform = transform
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.content = content
+  }
+
+  @AppActor
+  internal func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let previousLayer = session.environmentLayer
+    let wrappedOverlay = overlayPatch.map {
+      session.wrapStylePatchCallbacks($0, with: previousLayer)
+    }
+    var scopedEnv = session.environment
+    transform(&scopedEnv)
+    let capturedTransform = transform
+    let childPath = path.child(tag: 0x0C, value: 3)
+    return session.withScopedEnvironment(
+      scopedEnv,
+      shadowedKeys: shadowedKeys,
+      apply: { capturedTransform(&$0) },
+      body: { $0.lowerView(content, path: childPath, overlayPatch: wrappedOverlay) }
+    )
+  }
+}
+
 /// Scoping primitive view that overrides a single `EnvironmentValues` key path for its subtree
 /// and restores the enclosing environment cleanly after lowering.
 package struct EnvironmentScopeView<

@@ -1,6 +1,3 @@
-internal import SerenaCore
-internal import SerenaRuntime
-
 // MARK: - Symbol & Multi-Style Foreground Environment Keys
 
 private struct SecondaryForegroundStyleKey: EnvironmentKey {
@@ -72,51 +69,6 @@ extension EnvironmentValues {
   }
 }
 
-// MARK: - Scoping Primitive for Derived Symbol Environment Transforms
-
-internal struct SymbolEnvironmentTransformView<Content: View>: PrimitiveView, ViewLowerable {
-  internal let shadowedKeys: [EnvironmentKeyID]
-  internal let transform: @Sendable (inout EnvironmentValues) -> Void
-  internal let provenance: SourceProvenance
-  internal let content: Content
-
-  internal init(
-    shadowedKeys: [EnvironmentKeyID],
-    content: Content,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    transform: @escaping @Sendable (inout EnvironmentValues) -> Void
-  ) {
-    self.shadowedKeys = shadowedKeys
-    self.transform = transform
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.content = content
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    let previousLayer = session.environmentLayer
-    let wrappedOverlay = overlayPatch.map {
-      session.wrapStylePatchCallbacks($0, with: previousLayer)
-    }
-    var scopedEnv = session.environment
-    transform(&scopedEnv)
-    let capturedTransform = transform
-    let childPath = path.child(tag: 0x0C, value: 3)
-    return session.withScopedEnvironment(
-      scopedEnv,
-      shadowedKeys: shadowedKeys,
-      apply: { capturedTransform(&$0) },
-      body: { $0.lowerView(content, path: childPath, overlayPatch: wrappedOverlay) }
-    )
-  }
-}
-
 // MARK: - View Modifiers
 
 extension View {
@@ -169,7 +121,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column
   ) -> some View {
-    SymbolEnvironmentTransformView(
+    EnvironmentTransformView(
       shadowedKeys: variant == .none ? [EnvironmentValues.symbolVariantKeyID] : [],
       content: self,
       fileID: fileID,
@@ -207,7 +159,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column
   ) -> some View {
-    SymbolEnvironmentTransformView(
+    EnvironmentTransformView(
       shadowedKeys: [],
       content: self,
       fileID: fileID,

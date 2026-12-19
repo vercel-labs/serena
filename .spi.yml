@@ -2,4 +2,4 @@ version: 1
 builder:
   configs:
     # Keep the catalog first, then supporting targets in dependency order for build-docs.sh.
-    - documentation_targets: [Serena, SerenaTesting, SerenaInspector, SerenaAppTooling, SerenaPerf]
+    - documentation_targets: [Serena, SerenaKit, SerenaTesting, SerenaInspector, SerenaAppTooling, SerenaPerf]

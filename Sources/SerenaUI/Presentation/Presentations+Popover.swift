@@ -146,7 +146,8 @@ package struct PopoverModifierView<
           dismissAction()
           return true
         }
-      )
+      ),
+      popoverAnchor: baseNodes.first?.semantic.id
     )
     session.collectedPresentationOverlays.insert(entry, at: insertIndex)
     return baseNodes
@@ -203,7 +204,7 @@ package struct PopoverModifierView<
       theme: theme,
       in: session
     )
-    let backdrop = PresentationPortalHelpers.makeBackdropNode(
+    var backdrop = PresentationPortalHelpers.makeBackdropNode(
       path: path.child(tag: 0x52, value: 2),
       key: "\(prefix).backdrop",
       color: .clear,
@@ -212,6 +213,8 @@ package struct PopoverModifierView<
       provenance: provenance,
       in: session
     )
+    // Keep the current focus owner until dismissal can return it to the anchor.
+    backdrop.action?.preservesFocusOnPress = true
     let panel = makePopoverPanel(
       path: resolvedPanelPath,
       key: prefix,

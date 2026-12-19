@@ -35,6 +35,7 @@ internal struct PresentationOverlayEntry {
   internal let node: LoweredNode
   internal let escapeHandler: PresentationEscapeHandler
   internal var menuDrag: MenuDragSource? = nil
+  internal var popoverAnchor: SemanticNodeID? = nil
 }
 
 /// `@AppActor`-isolated box allowing non-`Sendable` `AnyView` payloads to be referenced safely by
@@ -420,6 +421,20 @@ extension SerenaAppHost {
     // A tooltip has no hit surface and must leave the underlying presentation in charge.
     let top = result.presentationOverlays.last { $0.node.descriptor.visual.allowsHitTesting }
     tables.menuDrag = top?.menuDrag
+    if let anchor = top?.popoverAnchor {
+      if tables.floatingPointerScope != top?.node.semantic.id {
+        // A container can anchor a popover opened by one of its descendants.
+        if let focused = tables.focusState.focusedNodeID,
+          tables.focusState.tree?.isInSubtree(focused, of: anchor) == true
+        {
+          tables.popoverFocusTarget = focused
+        } else {
+          tables.popoverFocusTarget = anchor
+        }
+      }
+    } else {
+      tables.popoverFocusTarget = nil
+    }
     tables.floatingPointerScope = top.flatMap {
       $0.node.semantic.states.contains(.modal) ? nil : $0.node.semantic.id
     }

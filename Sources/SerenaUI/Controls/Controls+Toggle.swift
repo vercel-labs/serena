@@ -386,6 +386,9 @@ extension Toggle {
     let knobPath = session.resolvePath(trackPath.child(0), key: knobKey)
     let m = Self.switchMetrics(isInForm: isInForm, controlSize: controlSize)
     let knobTravel = currentOn ? (m.trackW - m.inset * 2 - m.knobSize) : 0
+    let paint = session.environment.switchAppearance.resolve(
+      isOn: currentOn, theme: theme, in: session.environment
+    )
 
     var knobPatch = StylePatch()
     knobPatch.id = knobKey
@@ -394,11 +397,11 @@ extension Toggle {
     knobPatch.layout.width = .points(m.knobSize)
     knobPatch.layout.height = .points(m.knobSize)
     knobPatch.visual.offset = SIMD2(knobTravel, 0)
-    knobPatch.visual.background = theme.palette.controlThumb
+    knobPatch.visual.background = paint.thumb
     knobPatch.visual.cornerRadius = m.knobSize * 0.5
-    knobPatch.visual.shadowColor = theme.elevation.sm.color
-    knobPatch.visual.shadowSigma = theme.elevation.sm.sigma
-    knobPatch.visual.shadowOffset = theme.elevation.sm.offset
+    knobPatch.visual.shadowColor = paint.shadow.color
+    knobPatch.visual.shadowSigma = paint.shadow.sigma
+    knobPatch.visual.shadowOffset = paint.shadow.offset
     knobPatch.motionSpec = switchMotion
     knobPatch.role = .generic
     let knobNode = session.makeLeafNode(
@@ -414,8 +417,9 @@ extension Toggle {
     trackPatch.layout.width = .points(m.trackW)
     trackPatch.layout.height = .points(m.trackH)
     trackPatch.layout.flexShrink = 0
-    trackPatch.visual.background =
-      currentOn ? theme.palette.controlTrackActive : theme.palette.controlTrack
+    trackPatch.visual.background = paint.track
+    trackPatch.visual.borderColor = paint.outline
+    trackPatch.visual.borderWidth = min(paint.width, m.inset)
     trackPatch.visual.cornerRadius = m.trackH * 0.5
     trackPatch.motionSpec = switchMotion
     trackPatch.role = .generic

@@ -49,7 +49,7 @@ internal struct KeyboardRouter {
     {
       if key.code == .escape { cancelPreedit(in: field, id: target.id) }
       guard key.code == .v, key.isEditingShortcut else { return }
-    } else if interceptKeyDown(key) {
+    } else if interceptKeyDown(key, dispatchEscape: dispatchEscape) {
       gestureHost.consumesNextTextCommit = key.awaitsTextInput
       return
     }
@@ -111,7 +111,9 @@ internal struct KeyboardRouter {
     }
   }
 
-  private func interceptKeyDown(_ key: KeyEvent) -> Bool {
+  private func interceptKeyDown(
+    _ key: KeyEvent, dispatchEscape: (_ editing: Bool) -> Bool
+  ) -> Bool {
     // A control may consume navigation before the host moves focus.
     switch key.code {
     case .tab, .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .home, .end, .pageUp, .pageDown,
@@ -121,8 +123,19 @@ internal struct KeyboardRouter {
       tables.setFocusRingVisible(true, subtreeCache: subtreeCache)
     default: break
     }
-    return dispatchWindowKey(key, priority: .intercept)
-      || dispatchShortcut(key, preempting: true)
+    if dispatchWindowKey(key, priority: .intercept) { return true }
+    // A popover can leave focus on its trigger. Give the panel Escape before that
+    // trigger or its ancestors, while retaining local handlers for focus inside it.
+    if key.code == .escape, let scope = tables.floatingPointerScope {
+      let target = focusedTarget
+      let tree = tables.semanticTree(session: session, subtreeCache: subtreeCache)
+      if target.map({ tree.isInSubtree($0.id, of: scope) }) != true,
+        dispatchEscape(target?.field != nil)
+      {
+        return true
+      }
+    }
+    return dispatchShortcut(key, preempting: true)
       || focusedTarget?.field?.callbacks?.handleKeyDown(key) == true
       || dispatchToFocusedAncestors(key)
   }
@@ -207,6 +220,11 @@ internal struct KeyboardRouter {
         tables.actionsByNodeID[entry.nodeID]?.disabled != true,
         let handler = gestureHost.shortcutActionByNodeID[entry.nodeID]
       else { continue }
+      // Focus inside a popover must not trigger a background Cancel shortcut.
+      if key.code == .escape, let scope = tables.floatingPointerScope {
+        let tree = tables.semanticTree(session: session, subtreeCache: subtreeCache)
+        guard tree.isInSubtree(SemanticNodeID(entry.nodeID.rawValue), of: scope) else { continue }
+      }
       handler()
       return true
     }

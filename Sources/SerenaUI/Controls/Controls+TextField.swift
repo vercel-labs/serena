@@ -94,7 +94,7 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
       isDisabled: effectiveDisabled,
       submitLabel: submitLabel
     )
-    return session.lowerView(
+    return session.lowerFieldDecoration(
       fieldStyle.makeBody(configuration: config),
       path: path,
       overlayPatch: outerOverlay
@@ -316,6 +316,17 @@ internal enum TextFieldOverlaySplitter {
   }
 }
 
+extension LoweringSession {
+  /// Keep the decoration boundary distinct from any other fields supplied by the style.
+  internal mutating func lowerFieldDecoration<Decoration: View>(
+    _ decoration: Decoration, path: StructuralPath, overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    var nodes = lowerView(decoration, path: path, overlayPatch: overlayPatch)
+    for index in nodes.indices { nodes[index].markFieldDecoration() }
+    return nodes
+  }
+}
+
 internal struct StyledInnerField<Field: View>: PrimitiveView, ViewLowerable {
   let field: Field
   let fixedPath: StructuralPath
@@ -341,7 +352,9 @@ internal struct StyledInnerField<Field: View>: PrimitiveView, ViewLowerable {
       shadowedKeys: [EnvironmentValues.textFieldStyleKeyID],
       apply: { $0.textFieldStyle = .plainSingleton },
       body: { session in
-        session.lowerView(field, path: fixedPath, overlayPatch: combined)
+        var nodes = session.lowerView(field, path: fixedPath, overlayPatch: combined)
+        if nodes.count == 1 { nodes[0].markStyledEditor() }
+        return nodes
       }
     )
   }

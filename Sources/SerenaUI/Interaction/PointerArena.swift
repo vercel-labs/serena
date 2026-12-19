@@ -227,6 +227,11 @@ internal final class PointerArena {
   // from the action table before the pointer is released.
   private var cancelCapture: (@AppActor () -> Void)?
 
+  internal func cancelPointerCapture() {
+    state.pointerCaptureNodeID = nil
+    cancelIfCaptureLost()
+  }
+
   private func cancelIfCaptureLost() {
     guard state.pointerCaptureNodeID == nil, let cancelCapture else { return }
     self.cancelCapture = nil
@@ -322,8 +327,7 @@ internal final class PointerArena {
     }
 
     if let previous = state.pointerCaptureNodeID, previous != captureHit?.nodeID {
-      state.pointerCaptureNodeID = nil
-      cancelIfCaptureLost()
+      cancelPointerCapture()
     }
     stepMachine(
       .pointerDown(
@@ -462,8 +466,7 @@ internal final class PointerArena {
     guard let captured = state.pointerCaptureNodeID else { return }
     guard let record = actions[captured], !record.disabled, let onPointer = record.onPointer
     else {
-      state.pointerCaptureNodeID = nil
-      cancelIfCaptureLost()
+      cancelPointerCapture()
       return
     }
     if releaseAfter {
@@ -491,10 +494,7 @@ internal final class PointerArena {
     {
       _ = ScrollLatchMachine.step(state: &scrollLatch, event: .reset)
     }
-    hoveredNodeIDs = hoveredNodeIDs.filter { id in
-      liveNodeIDs.contains(id) && actions[id]?.hasHoverCallback == true
-        && actions[id]?.disabled != true
-    }
+    pruneHover(keeping: liveNodeIDs, actions: actions)
     lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
     if let captured = activeScrollGesture?.primary,
       !liveNodeIDs.contains(captured) || actions[captured]?.scrollEnabled != true

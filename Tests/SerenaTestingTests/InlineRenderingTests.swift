@@ -82,13 +82,16 @@ struct InlineRenderingTests {
   func renderParagraph() async throws {
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<3 { root.deleteLastPathComponent() }
-    for family in ["Geist", "GeistMono"] {
-      try FontRegistry.register(
-        url: root.appendingPathComponent("Examples/SerenaHubReference/Geist/\(family)[wght].ttf"))
-    }
     let hover = Hover()
-    let session = try await HeadlessSession(width: 700, height: 76) { paragraph(hover) }
-    let host = session.host
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
+    let host = await SerenaAppHost.start(root: paragraph(hover), width: 700, height: 76)
+    // Process-wide registration invalidates other tests' hosts mid-frame.
+    for family in ["Geist", "GeistMono"] {
+      let url = root.appendingPathComponent("Examples/SerenaHubReference/Geist/\(family)[wght].ttf")
+      host.session.registerFont(try FontDiscovery.loadFace(atPath: url.path(percentEncoded: false)))
+    }
+    let session = HeadlessSession(host: host)
+    try await host.commitAndRender(at: 0)
     let start = try point("Review", in: host)
     let middle = try point("Doc", in: host)
     let end = try point("with", in: host)

@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaKit
 
 /// Top-level macOS System Settings replica with unified titlebar, `.windowDragRegion()`,
 /// continuous-squircle icon sidebar, and `NavigationStack` detail forms.
@@ -167,7 +168,12 @@ struct SettingsSidebarPane: View {
       }
     )
     VStack(alignment: .leading, spacing: 8) {
-      sidebarSearchField()
+      SearchField(
+        "Search", text: $model.searchQuery, id: "settings-sidebar-search",
+        clearLabel: "Clear Settings Search"
+      )
+      .margin(.init(leading: 10, trailing: 10))
+      .fillCrossAxis()
       appleAccountCard()
 
       List(selection: paneSelection) {
@@ -200,41 +206,6 @@ struct SettingsSidebarPane: View {
     .fillCrossAxis()
     .flexGrow(1)
     .id("settings-sidebar-pane")
-  }
-
-  @AppActor
-  private func sidebarSearchField() -> some View {
-    HStack(alignment: .center, spacing: 6) {
-      Image(systemName: "magnifyingglass", size: 13)
-        .foregroundStyle(theme.palette.foregroundSubtle)
-        .flexShrink(0)
-      TextField("Search", text: $model.searchQuery)
-        .textFieldStyle(.plain)
-        .frame(minHeight: 22)
-        .flexGrow(1)
-        .flexShrink(1)
-        .id("settings-sidebar-search")
-      if !model.searchQuery.isEmpty {
-        Button {
-          model.searchQuery = ""
-        } label: {
-          Image(systemName: "xmark.circle.fill", size: 12)
-            .foregroundStyle(theme.palette.foregroundSubtle)
-        }
-        .buttonStyle(.plain)
-        .frame(width: 24, height: 24)
-        .flexShrink(0)
-        .cursor(.pointer)
-        .accessibilityLabel("Clear Settings Search")
-        .id("settings-sidebar-search-clear")
-      }
-    }
-    .padding(horizontal: 9, vertical: 5)
-    .background(theme.palette.surface)
-    .border(theme.palette.border, width: 1)
-    .cornerRadius(theme.radii.md)
-    .padding(horizontal: 10, vertical: 0)
-    .fillCrossAxis()
   }
 
   @AppActor

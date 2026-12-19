@@ -1,5 +1,9 @@
 # SerenaKit and native control styles
 
+**Implementation update.** [Results and screenshots](serena-kit-verification.md) cover the
+five stages below. The [control style guide](../Sources/Serena/Serena.docc/ControlStyles.md)
+shows how to use the optional product. The original measurements below describe the baseline.
+
 **Research proposal · Serena baseline `743cd4b`.** Keep platform controls in `SerenaUI`.
 Try an opt-in set of visual styles and reusable compositions in the example apps. Use
 **SerenaKit** as the working name. Publish a separate library only if two apps can use the

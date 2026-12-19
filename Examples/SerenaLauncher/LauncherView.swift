@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaKit
 import SerenaMotion
 
 /// Full-desktop ambient wallpaper showcase framing `LauncherView` so physical `LiquidGlass`
@@ -265,7 +266,7 @@ struct LauncherView: View {
           .fixedSize(horizontal: true, vertical: false)
           .id("launcher-result-count")
 
-        LauncherKeycap(label: "⌘K", isDark: isDark)
+        Keycap("⌘K")
       }
       .flexShrink(0)
     }
@@ -341,7 +342,7 @@ struct LauncherView: View {
           .font(.system(size: 12, weight: .semiBold))
           .foregroundStyle(Color.white)
           .fixedSize(horizontal: true, vertical: false)
-        LauncherKeycap(label: "⌘↩", isDark: true)
+        Keycap("⌘↩", colorScheme: .dark)
       }
       .padding(horizontal: 11, vertical: 6)
       .background(
@@ -485,7 +486,7 @@ extension LauncherView {
             .cornerRadius(5)
             .fixedSize(horizontal: true, vertical: false)
 
-          LauncherKeycap(label: item.shortcutHint, isDark: isDark)
+          Keycap(item.shortcutHint)
         }
         .flexShrink(0)
       }

@@ -1,4 +1,5 @@
 import Serena
+import SerenaKit
 
 struct ComposerView: View {
   @Bindable var model: ReferenceEditor
@@ -97,7 +98,8 @@ struct ComposerView: View {
   }
 
   @AppActor private var toolbar: some View {
-    HStack(alignment: .center, spacing: 2) {
+    let radius: Float = 10
+    return HStack(alignment: .center, spacing: 2) {
       tool("Outdent", symbol: "chevron-left", hint: command + "[") {
         model.changeIndent(by: -1)
       }
@@ -114,18 +116,18 @@ struct ComposerView: View {
       tool("Settings", symbol: "settings", hint: command + ",") { openWindow(id: "settings") }
         .keyboardShortcut(.comma, modifiers: primary)
       Spacer()
-      Button(showHints ? command + "↵" : "Send") { model.send(onSend) }
-        .buttonStyle(.plain)
-        .font(ReferenceFonts.shared.font(13, weight: 620))
-        .foregroundStyle(theme.palette.foregroundOnAccent)
-        .frame(width: 60, height: 30)
-        .background(theme.palette.accent)
-        .cornerRadius(10)
-        .accessibilityLabel("Send message")
-        .disabled(!model.canSend)
-        .keyboardShortcut(.return, modifiers: primary)
-        .id("composer.send")
-        .nonFocusStealingInteractive()
+      Button(action: { model.send(onSend) }) {
+        Text(showHints ? command + "↵" : "Send")
+          .font(ReferenceFonts.shared.font(13, weight: 620))
+          .frame(width: 60, height: 30, alignment: .center)
+      }
+      .buttonStyle(ActionButtonStyle(cornerRadius: radius))
+      .cornerRadius(radius)
+      .accessibilityLabel("Send message")
+      .disabled(!model.canSend)
+      .keyboardShortcut(.return, modifiers: primary)
+      .id("composer.send")
+      .nonFocusStealingInteractive()
     }
     .fillCrossAxis()
     .id(showHints ? "composer.hints" : "composer.toolbar")

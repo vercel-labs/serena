@@ -79,7 +79,8 @@ private struct CookbookFlowRowLayout: Layout {
 @Suite("DocC Hosting, Cookbook Guides & Documentation Verification")
 struct DocsVerificationTests {
   private static let expectedGuides = [
-    "ComingFromSwiftUI", "LayoutAndStyling", "StateAndConcurrency", "AnimationsAndGestures",
+    "ComingFromSwiftUI", "LayoutAndStyling", "ControlStyles", "StateAndConcurrency",
+    "AnimationsAndGestures",
     "GraphicsMaterialsAndEffects", "TestingAndVerification", "AssetsFontsAndSymbols",
     "TroubleshootingAndPerformance", "GettingStarted", "Architecture", "PrimitivesAndLists",
     "TypographyAndSymbols", "MetalAndGPUBackends", "AgentInspectionAndMCP",
@@ -131,7 +132,9 @@ struct DocsVerificationTests {
     let targets = try #require(
       spiText.split(separator: "\n").first { $0.contains("documentation_targets:") })
     let names = Set(targets.split { !$0.isLetter }.map(String.init))
-    for target in ["Serena", "SerenaTesting", "SerenaInspector", "SerenaAppTooling", "SerenaPerf"] {
+    for target in [
+      "Serena", "SerenaKit", "SerenaTesting", "SerenaInspector", "SerenaAppTooling", "SerenaPerf",
+    ] {
       #expect(names.contains(target), "Missing DocC target: \(target)")
     }
 
@@ -169,7 +172,7 @@ struct DocsVerificationTests {
     #expect(Self.workflowRunBlockIssues(brokenYAML).count == 3)
   }
 
-  @Test("All 16 DocC catalog files exist, resolve <doc:...> links, and are curated in Serena.md")
+  @Test("DocC catalog files exist, resolve <doc:...> links, and are curated in Serena.md")
   func doccCatalogLinksAndTopicsAreComplete() throws {
     let root = Self.repoRootDirectory()
     let doccDir = PackageFileSystem.joinPath(root, "Sources/Serena/Serena.docc")
@@ -214,7 +217,7 @@ struct DocsVerificationTests {
       "CONTRIBUTING.md", "llms.txt", "llms-full.txt",
     ].map { PackageFileSystem.joinPath(root, $0) }
     let forbiddenTokens = [
-      "from: \"0.2.0\"", "Size2D", "Point2D", "ReadDirectoryChangesW", "SerenaTooling", "SerenaKit",
+      "from: \"0.2.0\"", "Size2D", "Point2D", "ReadDirectoryChangesW", "SerenaTooling",
       "SerenaMedia",
       "LiveWindowSession", "scripts/compile-metallib.sh", "scripts/fetch-webgpu.sh",
       "number/date", "pure-Swift `.rpm`", "`SerenaCore` through `SerenaDesktop`",
@@ -279,6 +282,9 @@ struct DocsVerificationTests {
     #expect(try load("\(catalog)/MetalAndGPUBackends.md").contains("swift run serena-metallib"))
     let readme = try load("README.md")
     let examples = try load("Examples/Package.swift")
+    #expect(examples.contains(#".product(name: "SerenaKit", package: "serena")"#))
+    #expect(overview.contains("| `SerenaKit` |"))
+    #expect(try load("\(catalog)/ControlStyles.md").contains("import SerenaKit"))
     for suffix in [
       "press", "trail", "beat", "showcase", "agent-workspace", "studio", "mail", "settings",
       "launcher", "voice-hud",

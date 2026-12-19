@@ -31,14 +31,18 @@ plans cover a [Swift AppKit host](research/appkit-window-host.md), [native Wayla
 Linux services](research/linux-desktop.md), and [direct Vulkan and D3D12
 rendering](research/native-gpu-backends.md).
 
-The [SerenaKit proposal](research/serena-kit.md) explores how apps can share visual styles
-while built-in controls keep their input handling, keyboard focus and accessibility behavior.
+The [control style research](research/serena-kit.md) compares native control behavior, shared
+themes and app-specific styling. See [the results](research/serena-kit-verification.md) for
+interaction tests and [the guide](Sources/Serena/Serena.docc/ControlStyles.md) for API examples.
 
 ## Keep dependencies local
 
 - [Serena.swift](Sources/Serena/Serena.swift) re-exports only `SerenaCore`, `SerenaUI`, and
   `SerenaDesktop`. Keep optional domains out of this entry point. The `Macros/` package owns
   the SwiftSyntax dependency.
+- [SerenaKit](Sources/SerenaKit) depends on `SerenaCore` and `SerenaUI`. Its styles consume
+  public theme values. The built-in controls own focus, activation, editing and accessibility.
+  [External consumer tests](Examples/Tests/KitTests) exercise the optional product.
 - Keep platform-specific Swift imports in `SerenaMetal` (Metal, QuartzCore, CoreGraphics, IOSurface),
   `SerenaMetalInterop` (Metal, IOSurface),
   `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell` (desktop services), and

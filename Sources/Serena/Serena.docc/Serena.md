@@ -36,6 +36,7 @@ and import the module there. A dependency used internally by Serena isn't automa
 | `SerenaMotion` | Springs, animation curves, and keyframes |
 | `SerenaRender` | Render data, `PNGCodec`, and `PixelDiff` |
 | `SerenaImage` | Oriented thumbnails, bounded decoding and JPEG encoding |
+| `SerenaKit` | Shared control styles and settings rows. See <doc:ControlStyles>. |
 | `SerenaCharts` | Charts with accessible marks, plot overlays and shared selection |
 | `SerenaMetalInterop` | Zero-copy external textures for Metal apps |
 | `SerenaCode` | Syntax highlighting, `CodeView`, and `SplitDiffView` |
@@ -88,6 +89,7 @@ For offline Metal shader compilation on macOS, see <doc:MetalAndGPUBackends>.
 
 - <doc:PrimitivesAndLists>
 - <doc:LayoutAndStyling>
+- <doc:ControlStyles>
 - <doc:StateAndConcurrency>
 - <doc:DesktopWorkspaces>
 

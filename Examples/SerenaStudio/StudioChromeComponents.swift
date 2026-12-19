@@ -1,5 +1,6 @@
 import Serena
 import SerenaCode
+import SerenaKit
 import SerenaMarkdown
 import SerenaMermaid
 
@@ -126,35 +127,12 @@ struct StudioToastStack: View {
       case .success: theme.palette.success
       case .warning: theme.palette.warning
       }
-    return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      Box()
-        .frame(width: 4, height: 30)
-        .background(accent)
-        .cornerRadius(2)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(item.title)
-          .lineLimit(1)
-          .font(theme.typography.caption)
-          .fontWeight(.semiBold)
-          .foregroundStyle(theme.palette.foreground)
-        Text(item.message.resolved(with: loopbackStatus))
-          .lineLimit(1)
-          .font(theme.typography.caption)
-          .foregroundStyle(theme.palette.foregroundMuted)
-      }
-      .flexGrow(1)
-      Button("x") { onDismiss(item.id) }
-        .padding(horizontal: 6, vertical: 2)
-        .frame(minWidth: 24, minHeight: 24)
-        .fontSize(11)
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .id("toast-dismiss-\(item.id)")
-        .accessibilityLabel("Dismiss \(item.title)")
-    }
-    .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-    .background(theme.palette.surface)
-    .border(theme.palette.border, width: 1)
-    .cornerRadius(theme.radii.md)
+    return Toast(
+      item.title, message: item.message.resolved(with: loopbackStatus),
+      dismissID: "toast-dismiss-\(item.id)", dismissLabel: "Dismiss \(item.title)"
+    ) { onDismiss(item.id) }
+    .tint(accent)
+    .fillCrossAxis()
     .id("toast-\(item.id)")
   }
 }

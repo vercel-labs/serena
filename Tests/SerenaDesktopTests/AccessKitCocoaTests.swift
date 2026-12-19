@@ -4,6 +4,7 @@
   import SerenaCore
   import SerenaHost
   import SerenaHostSPI
+  import SerenaKit
   import SerenaLayout
   import SerenaUI
   import Testing
@@ -37,19 +38,19 @@
     }
 
     @Test(
-      "An NSAccessibility press invokes the bound Serena button",
-      .enabled(if: SerenaConfiguration.environmentVariable("SERENA_TEST_ACCESSKIT_COCOA") == "1")
+      "An NSAccessibility press invokes each bound button exactly once",
+      .enabled(if: SerenaConfiguration.environmentVariable("SERENA_TEST_ACCESSKIT_COCOA") == "1"),
+      .serialized, arguments: [false, true]
     )
     @AppActor
-    func boundButton() async throws {
+    func boundButton(styled: Bool) async throws {
       let model = LoopCounterModel()
       let scene = WindowSceneDescriptor(
         id: "counter", title: "Counter", width: 240, height: 140, isGroup: false,
         makeRoot: {
-          AnyView(
-            Button("Count") { model.clicks += 1 }
-              .id("increment-counter").accessibilityLabel("Count")
-          )
+          let button = Button("Count") { model.clicks += 1 }
+            .id("increment-counter").accessibilityLabel("Count")
+          return styled ? AnyView(button.buttonStyle(ActionButtonStyle())) : AnyView(button)
         }, applyEnvironment: { _ in }
       )
       let (state, _) = await DesktopWindowLoop.startWindowAppState(

@@ -287,10 +287,27 @@ package struct FocusModifierView<
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
+    var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
     let explicitUnfocusable =
       overlayPatch?.assigned.contains(.focusable) == true && overlayPatch?.focusable == false
     let registration = makeRegistration()
+
+    // A flat Group can start with a decorated field or contain several. Forward focus
+    // only when these roots form a single decoration with one configuration.field.
+    if nodes.first?.isFieldDecoration == true,
+      nodes.count == 1
+        || (nodes.allSatisfy(\.isFieldDecoration)
+          && nodes.reduce(0, { $0 + $1.styledEditorCount }) == 1)
+    {
+      for index in nodes.indices {
+        if nodes[index].bindStyledEditor(
+          registration, explicitUnfocusable: explicitUnfocusable, session: session
+        ) {
+          break
+        }
+      }
+      return nodes
+    }
 
     if nodes.count == 1 {
       var target = nodes[0]
@@ -332,6 +349,37 @@ package struct FocusModifierView<
         store.setFromHost(targetValue)
       }
     )
+  }
+}
+
+extension LoweredNode {
+  fileprivate var styledEditorCount: Int {
+    if isStyledEditor { return 1 }
+    var count = 0
+    for child in children where !child.isFieldDecoration {
+      count += child.styledEditorCount
+    }
+    return count
+  }
+
+  @AppActor
+  fileprivate mutating func bindStyledEditor(
+    _ registration: FocusBindingRegistration, explicitUnfocusable: Bool,
+    session: borrowing LoweringSession
+  ) -> Bool {
+    if isStyledEditor {
+      session.attachFocusRegistration(
+        registration, explicitUnfocusable: explicitUnfocusable, into: &self)
+      return true
+    }
+    for index in children.indices where !children[index].isFieldDecoration {
+      if children[index].bindStyledEditor(
+        registration, explicitUnfocusable: explicitUnfocusable, session: session
+      ) {
+        return true
+      }
+    }
+    return false
   }
 }
 

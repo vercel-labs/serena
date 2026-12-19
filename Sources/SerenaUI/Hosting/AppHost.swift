@@ -315,7 +315,6 @@ extension SerenaAppHost {
       protectedPathWasVisited: loweredResult.protectedPathWasVisited,
       session: session, subtreeCache: subtreeCache, textSelection: textSelection
     )
-    pruneRepeatingPress()
     reconcilePostCommitSubsystems(
       liveNodeIDs: liveNodeIDs, loweredRoot: loweredRoot, loweredResult: loweredResult,
       matchedEntries: matchedEntries, matchedFollowerLinks: matchedFollowerLinks
@@ -349,6 +348,7 @@ extension SerenaAppHost {
     reconcileLifecycleAndBackgroundStorage(liveNodeIDs: liveNodeIDs)
     geometry.reconcilePreferences(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
+    reconcilePressAfterCommit()
     reconcileOSDragAfterCommit(in: loweredRoot)
     reconcileOpenURLHandlersAfterCommit(from: loweredResult)
     activeWakeHandlers = loweredResult.wakeHandlers

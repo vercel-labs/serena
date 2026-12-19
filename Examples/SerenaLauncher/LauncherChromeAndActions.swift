@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaKit
 import SerenaRender
 
 /// 24×24 continuous-squircle colored badge with optional `.glowEffect(.soft)` when selected.
@@ -32,36 +33,6 @@ struct LauncherAppBadge: View {
   }
 }
 
-/// Compact Raycast-style keyboard shortcut keycap pill.
-struct LauncherKeycap: View {
-  let label: String
-  let isDark: Bool
-
-  var body: some View {
-    let bg: Color =
-      isDark
-      ? Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.10)
-      : Color.srgb(red: 0.08, green: 0.12, blue: 0.22, alpha: 0.08)
-    let borderCol: Color =
-      isDark
-      ? Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16)
-      : Color.srgb(red: 0.08, green: 0.12, blue: 0.22, alpha: 0.14)
-    let fg: Color =
-      isDark
-      ? Color.srgb(red: 0.86, green: 0.90, blue: 0.98)
-      : Color.srgb(red: 0.22, green: 0.26, blue: 0.36)
-
-    Text(label)
-      .font(.system(size: 11, weight: .semiBold, design: .monospaced))
-      .foregroundStyle(fg)
-      .padding(horizontal: 9, vertical: 2)
-      .background(bg)
-      .border(borderCol, width: 1)
-      .cornerRadius(5)
-      .fixedSize(horizontal: true, vertical: false)
-  }
-}
-
 /// Bottom Raycast-style status footer with brand mark, primary action button, and Actions popover.
 struct LauncherFooterBar: View {
   @Bindable var model: LauncherModel
@@ -91,7 +62,7 @@ struct LauncherFooterBar: View {
             .font(.system(size: 12, weight: .semiBold))
             .foregroundStyle(theme.palette.foreground)
             .fixedSize(horizontal: true, vertical: false)
-          LauncherKeycap(label: "↩", isDark: isDark)
+          Keycap("↩")
         }
         .padding(horizontal: 6, vertical: 3)
       }
@@ -112,7 +83,7 @@ struct LauncherFooterBar: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(mutedFg)
             .fixedSize(horizontal: true, vertical: false)
-          LauncherKeycap(label: "⌘K", isDark: isDark)
+          Keycap("⌘K")
         }
         .padding(horizontal: 6, vertical: 3)
       }
@@ -229,7 +200,7 @@ struct LauncherActionsPopoverView: View {
           Image(systemName: "chevron.right", size: 11)
             .foregroundStyle(theme.palette.foregroundMuted)
         } else {
-          LauncherKeycap(label: action.shortcut, isDark: isDark)
+          Keycap(action.shortcut)
         }
       }
       .padding(horizontal: 8, vertical: 6)
@@ -280,8 +251,8 @@ struct LauncherActionsPopoverView: View {
             .font(.system(size: 11.5, weight: .regular))
             .foregroundStyle(theme.palette.foregroundMuted)
           HStack(spacing: 6) {
-            LauncherKeycap(label: "⌘", isDark: isDark)
-            LauncherKeycap(label: "Space", isDark: isDark)
+            Keycap("⌘")
+            Keycap("Space")
           }
         }
         .id("launcher-hotkey-detail")

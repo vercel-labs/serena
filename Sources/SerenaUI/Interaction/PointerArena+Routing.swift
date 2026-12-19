@@ -12,7 +12,8 @@ extension PointerArena {
     // leaves and returns. A gesture that takes ownership explicitly suppresses the press.
     if case .armed(let id, _, .primary) = dragState,
       let role = tables.storedSemanticTree.node(for: SemanticNodeID(id.rawValue))?.role,
-      role == .button || role == .menuItem || role == .checkbox || role == .radio
+      role == .button || role == .menuItem || role == .switchControl
+        || role == .checkbox || role == .radio
         || tables.actionsByNodeID[id]?.segmentGroupID != nil,
       tables.actionsByNodeID[id]?.multiTap == nil
     {
@@ -23,16 +24,35 @@ extension PointerArena {
     )
   }
 
-  /// The pressed origin owns the gesture. Choice controls highlight only a valid release
-  /// target, so tracking across a segmented picker never changes the binding mid-drag.
+  /// The pressed origin owns the gesture. Buttons and choice controls highlight only
+  /// a valid release target while the pointer travels.
   internal func displayedPressedNodeID(in tables: CommitTableIndex) -> NodeID? {
     guard let source = activePressedNodeID else { return nil }
     let role = tables.storedSemanticTree.node(for: SemanticNodeID(source.rawValue))?.role
     guard
-      role == .checkbox || role == .radio
+      role == .button || role == .switchControl || role == .checkbox || role == .radio
         || tables.actionsByNodeID[source]?.segmentGroupID != nil
     else { return source }
     return releaseTarget(from: source, hits: lastHoverHits, tables: tables)
+  }
+
+  /// Disabled subtrees are excluded from action routing. Honor a focus-preserving control
+  /// only when it owns the frontmost hit, never through a sibling or floating panel.
+  internal static func preservesDisabledFocus(_ hits: [PickHit], tables: CommitTableIndex) -> Bool {
+    guard let front = hits.first else { return false }
+    let frontID = SemanticNodeID(front.nodeID.rawValue)
+    if let scope = tables.floatingPointerScope,
+      !tables.storedSemanticTree.isInSubtree(frontID, of: scope)
+    {
+      return false
+    }
+    for hit in hits {
+      guard let record = tables.actionsByNodeID[hit.nodeID], record.disabled,
+        record.preservesFocusOnPress
+      else { continue }
+      return tables.storedSemanticTree.isInSubtree(frontID, of: SemanticNodeID(hit.nodeID.rawValue))
+    }
+    return false
   }
 
   internal func releaseTarget(

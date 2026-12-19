@@ -37,7 +37,7 @@ extension PointerArena {
         session: session
       )
       handlePointerDownTargets(
-        pointer, hits: activeHits, presented: presented, tables: tables,
+        pointer, hits: activeHits, rawHits: result.hits, presented: presented, tables: tables,
         textSelection: textSelection, accentColor: accentColor, session: session,
         subtreeCache: subtreeCache, markNeedsPresent: markNeedsPresent
       )
@@ -271,7 +271,6 @@ extension PointerArena {
     )
     if changed { markNeedsPresent() }
   }
-
 }
 
 extension PointerArena {
@@ -325,7 +324,7 @@ extension PointerArena {
 
   private func handlePointerDownTargets(
     _ pointer: PointerEvent,
-    hits: [PickHit], presented: [HitEntry],
+    hits: [PickHit], rawHits: [PickHit], presented: [HitEntry],
     tables: CommitTableIndex,
     textSelection: TextSelectionCoordinator,
     accentColor: Color,
@@ -347,10 +346,11 @@ extension PointerArena {
         .focus(SemanticNodeID(focusTarget.rawValue)),
         session: session, subtreeCache: subtreeCache, textSelection: textSelection
       )
-    } else if tables.focusState.activeScopeID == nil, tables.effectiveFocusedNodeID != nil {
+    } else if tables.focusState.activeScopeID == nil, tables.effectiveFocusedNodeID != nil,
+      !hits.isEmpty || !Self.preservesDisabledFocus(rawHits, tables: tables)
+    {
       tables.stepFocus(
-        .blur, session: session, subtreeCache: subtreeCache, textSelection: textSelection
-      )
+        .blur, session: session, subtreeCache: subtreeCache, textSelection: textSelection)
     }
 
     let button = pointer.button ?? .primary

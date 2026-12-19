@@ -32,6 +32,12 @@ func appTarget(_ name: String) -> Target {
     .product(name: "Serena", package: "serena"),
     .product(name: "SerenaAppTooling", package: "serena"),
   ]
+  if [
+    "SerenaShowcase", "SerenaHubReference", "SerenaMail", "SerenaSettings", "SerenaLauncher",
+    "SerenaStudio",
+  ].contains(name) {
+    dependencies.append(.product(name: "SerenaKit", package: "serena"))
+  }
   if name == "SerenaStudio" || name == "SerenaShowcase" {
     dependencies.append(.product(name: "SerenaInspector", package: "serena"))
   }
@@ -82,6 +88,9 @@ let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio", "HubRefe
       .product(name: "SerenaTesting", package: "serena"),
       .product(name: "SerenaRender", package: "serena"),
     ]
+    if app == "Mail" || app == "Showcase" {
+      dependencies.append(.product(name: "SerenaKit", package: "serena"))
+    }
     if app == "Studio" {
       dependencies.append(.product(name: "SerenaAppTooling", package: "serena"))
       dependencies.append(.product(name: "Subprocess", package: "swift-subprocess"))
@@ -107,6 +116,16 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
   ],
   targets: apps.map { appTarget($0.1) } + appTests + [
+    .testTarget(
+      name: "KitTests",
+      dependencies: [
+        .product(name: "SerenaKit", package: "serena"),
+        .product(name: "Serena", package: "serena"),
+        .product(name: "SerenaTesting", package: "serena"),
+        .product(name: "SerenaRender", package: "serena"),
+      ],
+      swiftSettings: strictSettings
+    ),
     .testTarget(
       name: "SerenaBrowserTests",
       dependencies: [

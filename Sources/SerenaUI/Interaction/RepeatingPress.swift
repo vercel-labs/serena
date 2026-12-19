@@ -123,14 +123,46 @@ extension SerenaAppHost {
     )
   }
 
-  internal func pruneRepeatingPress() {
+  /// A captured pointer can outlive its route even without a discrete press.
+  private func reconcilePointerCapture() {
+    // Pruning already handles removed and disabled owners in the ordinary window.
+    guard let captured = pointerArena.state.pointerCaptureNodeID,
+      tables.focusState.activeScopeID != nil || tables.floatingPointerScope != nil
+    else { return }
+    // The trigger owns a drag into the menu it just presented.
+    if case .trigger(captured) = tables.menuDrag { return }
+    if !tables.allowsPointer(
+      SemanticNodeID(captured.rawValue), session: session, subtreeCache: subtreeCache)
+    {
+      pointerArena.cancelPointerCapture()
+    }
+  }
+
+  /// A release must belong to a continuously mounted, reachable press target. Reconcile
+  /// after both modal focus and floating panels have claimed their pointer scopes.
+  internal func reconcilePressAfterCommit() {
+    reconcilePointerCapture()
     let press = pointerArena.gestureHost.repeatingPress
-    guard let source = press.source, !canRepeat(source) else { return }
-    press.stop()
-    if pointerArena.activePressedNodeID == source {
-      _ = DragMachine.step(
-        state: &pointerArena.dragState, sequence: &pointerArena.dragSequence, event: .cancel
-      )
+    if let source = press.source {
+      guard !canRepeat(source) else { return }
+      press.stop()
+      guard pointerArena.activePressedNodeID == source else { return }
+    } else {
+      guard let source = pointerArena.activePressedNodeID else { return }
+      if let action = tables.actionsByNodeID[source], !action.disabled,
+        action.onPress != nil || action.multiTap != nil,
+        tables.allowsPointer(
+          SemanticNodeID(source.rawValue), session: session, subtreeCache: subtreeCache)
+      {
+        return
+      }
+    }
+    _ = DragMachine.step(
+      state: &pointerArena.dragState, sequence: &pointerArena.dragSequence, event: .cancel
+    )
+    if let preview = subtreeCache.previousPressedNodeID, tables.cachedLiveNodeIDs.contains(preview)
+    {
+      subtreeCache.markSubtreesContaining(preview)
     }
   }
 

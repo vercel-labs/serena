@@ -86,7 +86,7 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
       isDisabled: effectiveDisabled,
       submitLabel: submitLabel
     )
-    return session.lowerView(
+    return session.lowerFieldDecoration(
       fieldStyle.makeBody(configuration: config),
       path: path,
       overlayPatch: outerOverlay

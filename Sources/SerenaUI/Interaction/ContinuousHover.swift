@@ -182,6 +182,22 @@ extension PointerArena {
     }
   }
 
+  /// Disabled controls leave the hit routes immediately. End their hover once, even if
+  /// the pointer is parked until after they become enabled again.
+  internal func pruneHover(keeping liveNodeIDs: Set<NodeID>, actions: [NodeID: ActionRecord]) {
+    for id in hoveredNodeIDs {
+      guard liveNodeIDs.contains(id), let action = actions[id], action.hasHoverCallback else {
+        hoveredNodeIDs.remove(id)
+        continue
+      }
+      if action.disabled {
+        hoveredNodeIDs.remove(id)
+        action.onMenuHighlight?(false)
+        action.onHover?(false)
+      }
+    }
+  }
+
   internal func updateHoverState(
     for phase: PointerPhase,
     hits: [PickHit],

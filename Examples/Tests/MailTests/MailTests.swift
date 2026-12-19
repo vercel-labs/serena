@@ -1,4 +1,5 @@
 import Serena
+import SerenaKit
 import SerenaRender
 import SerenaTesting
 import Testing
@@ -189,9 +190,17 @@ struct MailTests {
     ] {
       #expect(tree.contains(expected), "Missing \(expected)")
     }
-    for id in ["mail-window-send", "mail-window-to", "mail-window-subject", "mail-window-body"] {
-      let rect = try #require(try await session.explainLayout(key: id)?.finalRect, "Missing \(id)")
-      #expect(rect.width >= 24 && rect.height >= 24, "Small target \(id)")
+    let expectedBounds: [String: LayoutRect] = [
+      "mail-window-send": .init(x: 452.5, y: 24, width: 83.5, height: 37.2),
+      "mail-window-to": .init(x: 90, y: 80.2, width: 446, height: 40),
+      "mail-window-subject": .init(x: 90, y: 162.2, width: 446, height: 40),
+      "mail-window-body": .init(x: 24, y: 203.2, width: 512, height: 252.8),
+    ]
+    for (id, expected) in expectedBounds {
+      let rect = try #require(session.host.semanticTree.node(forKey: id)?.bounds, "Missing \(id)")
+      #expect(abs(rect.x - expected.x) <= 0.1 && abs(rect.y - expected.y) <= 0.1, "\(id)")
+      #expect(abs(rect.width - expected.width) <= 0.1, "\(id)")
+      #expect(abs(rect.height - expected.height) <= 0.1, "\(id)")
     }
 
     let before = try await session.framebuffer()
@@ -205,6 +214,71 @@ struct MailTests {
     try await session.type("!")
     try await session.settle(maxFrames: 3, fps: 5)
     #expect(try await session.treeJSON().contains("\(MailFixtures.draft.subject)!"))
+  }
+
+  @Test("Send validates the recipient, tracks the header button and rearms after a draft edit")
+  func composerWindowSend() async throws {
+    let session = try await HeadlessSession(width: 560, height: 480, reducedMotion: true) {
+      MailComposerWindowView(draft: MailFixtures.draft)
+    }
+    let host = session.host
+    let key = "mail-window-send"
+    let send = try #require(host.semanticTree.node(forKey: key))
+    #expect(send.role == .button && send.label == "Send")
+    #expect(send.isFocusable && send.supportedActions.contains(.press))
+    let point = SIMD2(send.bounds.x + 7, send.bounds.y + send.bounds.height / 2)
+    let header = SIMD2<Float>(280, point.y)
+    func sample() async throws -> RGBA8Pixel {
+      try await session.framebuffer().pixel(x: Int(point.x), y: Int(point.y))
+    }
+    let idle = try await sample()
+    try await session.key(.tab)
+    #expect(host.focusedNodeID == send.id)
+    try await session.key(.tab)
+    #expect(host.focusedNodeID == host.semanticTree.node(forKey: "mail-window-to")?.id)
+    try await session.key(.a, modifiers: .primaryEditing)
+    try await session.key(.backspace)
+    let disabled = try #require(host.semanticTree.node(forKey: key))
+    #expect(disabled.states.contains(.disabled) && !disabled.isFocusable)
+    #expect(!disabled.supportedActions.contains(.press))
+    #expect(disabled.bounds == send.bounds)
+    let muted = try await sample()
+    #expect(muted != idle)
+    #expect(try await !session.press(id: key))
+    try await session.click(at: point)
+    #expect(host.semanticTree.node(forKey: key)?.label == "Send")
+    #expect(try await sample() == muted)
+
+    try #require(try await session.focus(id: "mail-window-to"))
+    try await session.type(MailFixtures.draft.to)
+    #expect(host.semanticTree.node(forKey: key)?.isFocusable == true)
+    func pointer(_ phase: PointerPhase, _ position: SIMD2<Float>) async throws {
+      try await host.dispatch(.pointer(.init(position: position, button: .primary, phase: phase)))
+      _ = try await host.commitAndRender()
+    }
+    try await pointer(.down, header)
+    try await pointer(.moved, point)
+    try await pointer(.up, point)
+    #expect(host.semanticTree.node(forKey: key)?.label == "Send")
+    let hover = try await sample()
+    #expect(hover != idle && hover != muted)
+    try await pointer(.down, point)
+    let pressed = try await sample()
+    #expect(pressed != hover && pressed != idle)
+    try await pointer(.moved, header)
+    #expect(try await sample() == idle)
+    try await pointer(.moved, point)
+    #expect(try await sample() == pressed)
+    try await pointer(.up, point)
+    let sent = try #require(host.semanticTree.node(forKey: key))
+    #expect(sent.label == "Sent" && sent.states.contains(.disabled))
+    #expect(try await !session.press(id: key))
+    try #require(try await session.focus(id: "mail-window-subject"))
+    try await session.type("!")
+    let edited = try #require(host.semanticTree.node(forKey: key))
+    #expect(edited.label == "Send" && edited.isFocusable)
+    #expect(try await session.press(id: key))
+    #expect(host.semanticTree.node(forKey: key)?.label == "Sent")
   }
 
   struct Tree: Decodable {
@@ -234,5 +308,54 @@ struct MailTests {
     #expect(rect.x >= 0 && rect.x + rect.width <= session.viewport.x)
     #expect(rect.y >= 0 && rect.y + rect.height <= session.viewport.y)
     try await session.click(at: [rect.x + rect.width / 2, rect.y + rect.height / 2])
+  }
+}
+
+extension MailTests {
+  /// A solid label lets the test measure the inherited foreground without glyph antialiasing.
+  private struct Ink: View {
+    @Environment(\.foregroundStyle) private var foreground
+
+    var body: some View {
+      Rectangle()
+        .fill(foreground ?? AnyShapeStyle(Color.clear))
+        .frame(width: 10, height: 10)
+        .frame(width: 30, height: 30, alignment: .center)
+    }
+  }
+
+  @Test("Scoped tint and increased contrast preserve action size and leave danger independent")
+  func actionContrast() async throws {
+    let tint = Color(red: 0.2, green: 0.2, blue: 0.2)
+    let session = try await HeadlessSession(width: 218, height: 60, scale: 2) {
+      HStack(spacing: 8) {
+        Button(action: {}) { Ink() }.id("default")
+        Button(action: {}) { Ink() }.environment(\.increaseContrast, true).id("high")
+        Button(role: .destructive, action: {}) { Ink() }.id("danger")
+        Button(action: {}) { Ink() }.disabled().id("disabled")
+      }
+      .buttonStyle(ActionButtonStyle(cornerRadius: 0))
+      .tint(tint)
+    }
+    let frame = try await session.framebuffer()
+    for id in ["default", "high", "danger", "disabled"] {
+      let bounds = try #require(session.host.semanticTree.node(forKey: id)?.bounds)
+      try #require(bounds.size == [30, 30])
+      func color(_ offset: Float) -> Color {
+        let x = Int((bounds.x + offset) * session.scale)
+        let y = Int((bounds.y + 15) * session.scale)
+        let pixel = frame.linearPixel(x: x, y: y)
+        return Color(red: pixel.x, green: pixel.y, blue: pixel.z, alpha: pixel.w)
+      }
+      let background = color(4)
+      let ink = color(15)
+      #expect(ink.contrastRatio(against: background) >= (id == "high" ? 6.9 : 4.4), "\(id)")
+      switch id {
+      case "default": #expect(abs(background.relativeLuminance - 0.2) < 0.01)
+      case "danger": #expect(background.red > background.green)
+      case "disabled": #expect(background.relativeLuminance > 0.75)
+      default: break
+      }
+    }
   }
 }

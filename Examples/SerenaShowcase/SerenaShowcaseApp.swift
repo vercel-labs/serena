@@ -41,6 +41,13 @@ struct SerenaShowcaseApp: ToolingApp {
       PrimitivesShowcaseView(model: PrimitivesSceneModel())
     }
     NamedScene(
+      "kit",
+      description: "Compare native controls and SerenaKit in a panel, form or sheet"
+    ) {
+      KitScene(model: KitSceneModel())
+    }
+    .defaultSize(width: 880, height: 760)
+    NamedScene(
       "liquid-glass",
       description: "Interactive regular, clear and tinted glass with unions and animated tools"
     ) {

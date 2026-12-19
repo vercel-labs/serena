@@ -19,6 +19,7 @@ internal struct CommitTableSummary {
 @AppActor
 internal final class CommitTableIndex {
   internal var floatingPointerScope: SemanticNodeID?
+  internal var popoverFocusTarget: SemanticNodeID?
   internal var menuDrag: MenuDragSource?
   internal var pointerIndex: PointerHitIndex?
   internal var storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1)) {

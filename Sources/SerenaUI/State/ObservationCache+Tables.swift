@@ -14,6 +14,8 @@ internal struct LoweredNode {
   private static let flagFocusEffectDisabled: UInt8 = 1 << 2
   private static let flagEnvironmentDisabled: UInt8 = 1 << 3
   private static let flagControlFocusTarget: UInt8 = 1 << 4
+  private static let flagFieldDecoration: UInt8 = 1 << 5
+  private static let flagStyledEditor: UInt8 = 1 << 6
 
   var descriptor: NodeDescriptor {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
@@ -76,10 +78,12 @@ internal struct LoweredNode {
   }
 
   var isControlFocusTarget: Bool { packedFlags & Self.flagControlFocusTarget != 0 }
+  var isFieldDecoration: Bool { packedFlags & Self.flagFieldDecoration != 0 }
+  var isStyledEditor: Bool { packedFlags & Self.flagStyledEditor != 0 }
 
-  mutating func markControlFocusTarget() {
-    packedFlags |= Self.flagControlFocusTarget
-  }
+  mutating func markControlFocusTarget() { packedFlags |= Self.flagControlFocusTarget }
+  mutating func markFieldDecoration() { packedFlags |= Self.flagFieldDecoration }
+  mutating func markStyledEditor() { packedFlags |= Self.flagStyledEditor }
 
   var environmentDisabled: Bool {
     get { (packedFlags & Self.flagEnvironmentDisabled) != 0 }
@@ -92,16 +96,8 @@ internal struct LoweredNode {
       return (packedFlags & Self.flagFocusEffectDisabled) != 0
     }
     set {
-      if let value = newValue {
-        packedFlags |= Self.flagFocusEffectSet
-        if value {
-          packedFlags |= Self.flagFocusEffectDisabled
-        } else {
-          packedFlags &= ~Self.flagFocusEffectDisabled
-        }
-      } else {
-        packedFlags &= ~(Self.flagFocusEffectSet | Self.flagFocusEffectDisabled)
-      }
+      setFlag(Self.flagFocusEffectSet, to: newValue != nil)
+      setFlag(Self.flagFocusEffectDisabled, to: newValue == true)
     }
   }
 

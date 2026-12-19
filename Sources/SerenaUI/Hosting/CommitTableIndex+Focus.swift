@@ -282,6 +282,17 @@ extension CommitTableIndex {
         subtreeCache: subtreeCache,
         focusedNodeID: focusState.focusedNodeID
       )
+      // Return from a dismissed popover before normal removal fallback chooses a sibling.
+      // Pending programmatic focus writes are still applied after the new tree is installed.
+      if let target = popoverFocusTarget, let scope = floatingPointerScope,
+        let focused = focusState.focusedNodeID,
+        builtTree.node(for: scope) == nil, builtTree.node(for: focused) == nil,
+        builtTree.node(for: target)?.isFocusable == true, builtTree.isInteractive(target),
+        focusState.tree?.isInSubtree(focused, of: scope) == true
+      {
+        _ = FocusStateMachine.step(
+          state: &focusState, sequence: &focusSequence, event: .focus(target))
+      }
       _ = FocusStateMachine.step(
         state: &focusState, sequence: &focusSequence, event: .treeUpdated(builtTree)
       )
