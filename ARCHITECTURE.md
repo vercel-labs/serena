@@ -31,6 +31,9 @@ plans cover a [Swift AppKit host](research/appkit-window-host.md), [native Wayla
 Linux services](research/linux-desktop.md), and [direct Vulkan and D3D12
 rendering](research/native-gpu-backends.md).
 
+The [SerenaKit proposal](research/serena-kit.md) explores how apps can share visual styles
+while built-in controls keep their input handling, keyboard focus and accessibility behavior.
+
 ## Keep dependencies local
 
 - [Serena.swift](Sources/Serena/Serena.swift) re-exports only `SerenaCore`, `SerenaUI`, and
