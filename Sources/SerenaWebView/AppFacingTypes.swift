@@ -1,5 +1,6 @@
 @_exported public import struct SerenaHostSPI.HostPort
 @_exported public import enum SerenaHostSPI.NativeSurfaceError
+@_exported public import struct SerenaHostSPI.WebViewAuthenticationChallenge
 @_exported public import enum SerenaHostSPI.WebViewAuthenticationDecision
 @_exported public import struct SerenaHostSPI.WebViewCapabilities
 @_exported public import struct SerenaHostSPI.WebViewConfiguration

@@ -207,6 +207,65 @@ struct WebViewSandboxTests {
     await #expect(throws: NativeSurfaceError.self) { try await tab.captureSnapshot() }
   }
 
+  @Test("Progress never regresses, final status reflects publication, and late events are ignored")
+  func downloadUpdates() async throws {
+    let fm = FileManager.default
+    let target = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: target) }
+    let response = WebViewNavigationResponse(
+      url: target, mimeType: nil, suggestedFilename: nil, isAttachment: true,
+      canShowMIMEType: false
+    )
+    let download = WebViewDownload(response: response, stop: { $0() })
+    var stream = download.updates.makeAsyncIterator()
+    let partial = try #require(download.start(at: target))
+    let start = await stream.next()
+    #expect(start == .downloading(received: 0, total: nil))
+    download.progress(received: 8, total: 18)
+    download.progress(received: 2, total: -1)
+    let progress = await stream.next()
+    #expect(progress == .downloading(received: 8, total: 18))
+    try Data("downloaded".utf8).write(to: partial)
+    try Data("existing".utf8).write(to: target)
+    download.finish()
+    download.progress(received: 100, total: 200)
+    download.fail()
+    download.cancel()
+    let failure = await stream.next()
+    #expect(failure == .failed)
+    let end = await stream.next()
+    #expect(end == nil)
+    #expect(!fm.fileExists(atPath: partial.path))
+    #expect(try Data(contentsOf: target) == Data("existing".utf8))
+
+    try fm.removeItem(at: target)
+    let success = WebViewDownload(response: response, stop: { $0() })
+    let staged = try #require(success.start(at: target))
+    try Data("downloaded".utf8).write(to: staged)
+    success.finish()
+    success.cancel()
+    var completed = success.updates.makeAsyncIterator()
+    let result = await completed.next()
+    #expect(result == .finished(target))
+
+    let declined = WebViewDownload(response: response, stop: { $0() })
+    declined.decline()
+    var cancelled = declined.updates.makeAsyncIterator()
+    let decision = await cancelled.next()
+    #expect(decision == .cancelled)
+    #expect(declined.start(at: target.appendingPathExtension("other")) == nil)
+  }
+
+  @Test("Named profiles reject a nil UUID")
+  func namedProfile() throws {
+    let zero = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000000"))
+    #expect(WebViewDataStore.persistent(identifier: zero) == nil)
+    #expect(WebViewDataStore.ephemeral().persistentIdentifier == nil)
+    #if !os(macOS)
+      #expect(WebViewDataStore.persistent(identifier: UUID()) == nil)
+    #endif
+  }
+
   @Test("Attachment policy and download cancellation clean only the owned partial file")
   func downloads() throws {
     let fm = FileManager.default
@@ -240,9 +299,14 @@ struct WebViewSandboxTests {
     let partial = try #require(late.start(at: target.appendingPathExtension("late")))
     late.cancel()
     try Data("late writer".utf8).write(to: partial)
+    let newer = WebViewDownload(response: response, stop: { $0() })
+    let next = try #require(newer.start(at: target.appendingPathExtension("late")))
+    try Data("new writer".utf8).write(to: next)
     let done = try #require(callback.withLock { $0 })
     done()
     #expect(!fm.fileExists(atPath: partial.path))
+    #expect(try Data(contentsOf: next) == Data("new writer".utf8))
+    newer.cancel()
     let duplicate = WebViewDownload(response: response, stop: { $0() })
     #expect(duplicate.start(at: target) == nil)
     #expect(try Data(contentsOf: target) == Data("content".utf8))

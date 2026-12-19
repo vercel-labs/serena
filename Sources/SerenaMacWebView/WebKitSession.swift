@@ -8,7 +8,11 @@
     internal let store: WKWebsiteDataStore
 
     private init(_ token: WebViewDataStore) {
-      store = token === WebViewDataStore.default ? .default() : .nonPersistent()
+      if let identifier = token.persistentIdentifier {
+        store = WKWebsiteDataStore(forIdentifier: identifier)
+      } else {
+        store = token === WebViewDataStore.default ? .default() : .nonPersistent()
+      }
       if let proxy = token.socks5Proxy {
         let endpoint = NWEndpoint.hostPort(
           host: .init(proxy.host), port: .init(integerLiteral: proxy.port)

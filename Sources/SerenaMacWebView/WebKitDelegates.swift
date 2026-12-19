@@ -153,12 +153,15 @@
     }
 
     func webView(
-      _: WKWebView, didReceive challenge: URLAuthenticationChallenge
+      _: WKWebView, respondTo challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
       let space = challenge.protectionSpace
-      let decision = await decide {
-        await $0.onAuthenticationChallenge(space.host, space.realm, space.authenticationMethod)
-      }
+      let request = WebViewAuthenticationChallenge(
+        host: space.host, port: space.port, scheme: space.protocol, realm: space.realm,
+        method: space.authenticationMethod, isProxy: space.isProxy(),
+        previousFailureCount: challenge.previousFailureCount
+      )
+      let decision = await decide { await $0.onAuthenticationChallenge(request) }
       guard surface?.isDestroyed == false else { return (.cancelAuthenticationChallenge, nil) }
       switch decision {
       case .performDefaultHandling: return (.performDefaultHandling, nil)
@@ -216,28 +219,39 @@
       let key = ObjectIdentifier(download)
       let token = WebViewDownload(response: info) { [weak self, weak download] completed in
         MacThread0Trampoline.performOnMainThread {
-          self?.downloads.removeValue(forKey: key)
+          // Keep the instance alive while using its identity as a dictionary key.
           guard let download else { return completed() }
+          self?.downloads.removeValue(forKey: key)
           download.cancel { _ in completed() }
         }
       }
-      downloads[key] = token
+      downloads[key] = Transfer(token: token)
       let destination = await decide { await $0.onDownloadStart(token) }
-      guard let url = destination ?? nil, surface?.isDestroyed == false,
-        let partial = token.start(at: url)
-      else {
-        downloads.removeValue(forKey: key)?.fail()
+      guard let url = destination ?? nil, surface?.isDestroyed == false else {
+        downloads.removeValue(forKey: key)?.token.decline()
         return nil
       }
+      guard let partial = token.start(at: url) else {
+        downloads[key] = nil
+        return nil
+      }
+      let changed: @Sendable (Progress, NSKeyValueObservedChange<Int64>) -> Void = { value, _ in
+        token.progress(received: value.completedUnitCount, total: value.totalUnitCount)
+      }
+      let progress = download.progress
+      downloads[key]?.observers = [
+        progress.observe(\.completedUnitCount, options: [.initial, .new], changeHandler: changed),
+        progress.observe(\.totalUnitCount, options: [.new], changeHandler: changed),
+      ]
       return partial
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-      downloads.removeValue(forKey: ObjectIdentifier(download))?.finish()
+      downloads.removeValue(forKey: ObjectIdentifier(download))?.token.finish()
     }
 
     func download(_ download: WKDownload, didFailWithError _: any Error, resumeData _: Data?) {
-      downloads.removeValue(forKey: ObjectIdentifier(download))?.fail()
+      downloads.removeValue(forKey: ObjectIdentifier(download))?.token.fail()
     }
   }
 #endif

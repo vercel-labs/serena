@@ -49,10 +49,25 @@ public struct WebViewCookie: Sendable, Hashable {
 public final class WebViewDataStore: Sendable, Hashable {
   public static let `default` = WebViewDataStore()
   public let socks5Proxy: HostPort?
+  public let persistentIdentifier: UUID?
   private let native = Mutex<(any Sendable)?>(nil)
   private let cookies = Mutex<[WebViewCookie]>([])
 
-  private init(socks5Proxy: HostPort? = nil) { self.socks5Proxy = socks5Proxy }
+  private init(socks5Proxy: HostPort? = nil, persistentIdentifier: UUID? = nil) {
+    self.socks5Proxy = socks5Proxy
+    self.persistentIdentifier = persistentIdentifier
+  }
+
+  /// Select a named on-disk browser profile. Reuse its identifier across launches.
+  /// Returns nil for a zero identifier or a host without named browser profiles.
+  public static func persistent(identifier: UUID) -> WebViewDataStore? {
+    #if os(macOS)
+      guard identifier.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
+      return WebViewDataStore(persistentIdentifier: identifier)
+    #else
+      return nil
+    #endif
+  }
 
   public static func ephemeral(socks5Proxy: HostPort? = nil) -> WebViewDataStore {
     WebViewDataStore(socks5Proxy: socks5Proxy)

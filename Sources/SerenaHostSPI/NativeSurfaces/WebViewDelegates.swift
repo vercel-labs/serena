@@ -64,6 +64,31 @@ public enum WebViewMediaType: Sendable, Hashable {
   case microphone, camera, cameraAndMicrophone
 }
 
+/// The protection space of a single request. A subresource or proxy may have a
+/// different origin from the visible page. No proposed credential is exposed.
+public struct WebViewAuthenticationChallenge: Sendable, Hashable {
+  public let host: String
+  public let port: Int
+  public let scheme: String?
+  public let realm: String?
+  public let method: String
+  public let isProxy: Bool
+  public let previousFailureCount: Int
+
+  public init(
+    host: String, port: Int, scheme: String?, realm: String?, method: String,
+    isProxy: Bool, previousFailureCount: Int
+  ) {
+    self.host = host
+    self.port = port
+    self.scheme = scheme
+    self.realm = realm
+    self.method = method
+    self.isProxy = isProxy
+    self.previousFailureCount = previousFailureCount
+  }
+}
+
 public enum WebViewAuthenticationDecision: Sendable, Hashable {
   case performDefaultHandling, cancel
   case credentials(user: String, password: String)
@@ -85,7 +110,7 @@ public final class WebViewDelegates: Sendable, Hashable {
   public let onFileUploadPanel: @Sendable (WebViewFrameInfo, Bool) async -> [URL]?
   public let onMediaPermissionRequest: @Sendable (WebViewFrameInfo, WebViewMediaType) async -> Bool
   public let onAuthenticationChallenge:
-    @Sendable (String, String?, String) async -> WebViewAuthenticationDecision
+    @Sendable (WebViewAuthenticationChallenge) async -> WebViewAuthenticationDecision
   public let onDownloadStart: @Sendable (WebViewDownload) async -> URL?
 
   public init(
@@ -103,8 +128,8 @@ public final class WebViewDelegates: Sendable, Hashable {
     onMediaPermissionRequest:
       @escaping @Sendable (WebViewFrameInfo, WebViewMediaType) async -> Bool = { _, _ in false },
     onAuthenticationChallenge:
-      @escaping @Sendable (String, String?, String) async -> WebViewAuthenticationDecision =
-      { _, _, _ in .performDefaultHandling },
+      @escaping @Sendable (WebViewAuthenticationChallenge) async -> WebViewAuthenticationDecision =
+      { _ in .performDefaultHandling },
     onDownloadStart: @escaping @Sendable (WebViewDownload) async -> URL? = { _ in nil }
   ) {
     self.decideNavigation = decideNavigation

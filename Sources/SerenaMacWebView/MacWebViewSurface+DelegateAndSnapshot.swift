@@ -15,7 +15,12 @@
   {
     weak var surface: MacWebViewSurface?
 
-    var downloads: [ObjectIdentifier: WebViewDownload] = [:]
+    struct Transfer {
+      let token: WebViewDownload
+      var observers: [NSKeyValueObservation] = []
+    }
+
+    var downloads: [ObjectIdentifier: Transfer] = [:]
     var decisions: [ObjectIdentifier: @MainActor () -> Void] = [:]
 
     init(surface: MacWebViewSurface) {
@@ -27,7 +32,7 @@
       surface = nil
       for cancel in decisions.values { cancel() }
       decisions.removeAll()
-      for download in downloads.values { download.cancel() }
+      for transfer in downloads.values { transfer.token.cancel() }
       downloads.removeAll()
     }
 

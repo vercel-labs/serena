@@ -49,6 +49,19 @@
     }
   }
 
+  private final class SignInResponder: ChannelInboundHandler {
+    typealias InboundIn = ByteBuffer
+
+    func channelRead(context: ChannelHandlerContext, data _: NIOAny) {
+      let headers =
+        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"private\"\r\n"
+        + "Content-Length: 0\r\nConnection: close\r\n\r\n"
+      var response = context.channel.allocator.buffer(capacity: headers.utf8.count)
+      response.writeString(headers)
+      context.writeAndFlush(NIOAny(response), promise: nil)
+    }
+  }
+
   @AppActor
   @Suite("Live WebKit document sandbox", .serialized)
   struct WebViewSandboxSpikeTests {
@@ -382,8 +395,20 @@
       let download = try #require(active.withLock { $0 })
       #expect(download.response.suggestedFilename == "example.bin")
       #expect(!partial().contains("result.bin"))
+      let latest = Mutex<WebViewDownload.Status?>(nil)
+      let ended = Mutex(false)
+      let consumer = Task {
+        for await status in download.updates { latest.withLock { $0 = status } }
+        ended.withLock { $0 = true }
+      }
+      defer { consumer.cancel() }
+      try await wait(tab) {
+        guard case .downloading(let bytes, _) = latest.withLock({ $0 }) else { return false }
+        return bytes > 0
+      }
       download.cancel()
-      try await wait(tab) { partial().isEmpty }
+      try await wait(tab) { partial().isEmpty && ended.withLock { $0 } }
+      #expect(latest.withLock { $0 } == .cancelled)
     }
 
     @Test("Opted-in custom link requests are handed to the application")
@@ -450,6 +475,57 @@
       tab.close()
       await #expect(throws: CancellationError.self) { try await script.value }
       try await wait(tab) { cancelled.withLock { $0 } }
+    }
+
+    @Test("HTTP authentication exposes the actual protection space")
+    func protectionSpace() async throws {
+      let channel = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+        .childChannelInitializer { channel in
+          channel.eventLoop.makeCompletedFuture {
+            try channel.pipeline.syncOperations.addHandler(SignInResponder())
+          }
+        }.bind(host: "127.0.0.1", port: 0).get()
+      defer { channel.close(promise: nil) }
+      let port = try #require(channel.localAddress?.port)
+      let received = Mutex<WebViewAuthenticationChallenge?>(nil)
+      let delegates = WebViewDelegates(onAuthenticationChallenge: { challenge in
+        received.withLock { $0 = challenge }
+        return .cancel
+      })
+      let tab = WebViewController(
+        content: .url("http://127.0.0.1:\(port)/sign-in"),
+        configuration: .init(dataStore: .ephemeral(), delegates: delegates)
+      )
+      defer { tab.close() }
+      await mount(tab, driver: MacWebViewDriver(), reconciler: NativeSurfaceReconciler())
+      try await wait(tab) { received.withLock { $0 != nil } }
+      let challenge = try #require(received.withLock { $0 })
+      #expect(challenge.host == "127.0.0.1")
+      #expect(challenge.port == port)
+      #expect(challenge.scheme == "http")
+      #expect(challenge.realm == "private")
+      #expect(challenge.method == NSURLAuthenticationMethodHTTPBasic)
+      #expect(!challenge.isProxy)
+      #expect(challenge.previousFailureCount == 0)
+    }
+
+    @Test("A named WebKit store shares cookies across tokens and isolates other profiles")
+    func namedStores() async throws {
+      let first = UUID()
+      let second = UUID()
+      func exercise() async throws {
+        let session = try #require(WebViewDataStore.persistent(identifier: first))
+        let other = try #require(WebViewDataStore.persistent(identifier: second))
+        let cookie = WebViewCookie(
+          name: "preference", value: "blue", domain: "example.org", expires: .distantFuture)
+        try await session.cookieStore.setCookie(cookie)
+        let reopened = try #require(WebViewDataStore.persistent(identifier: first))
+        #expect(await reopened.cookieStore.allCookies().contains { $0.name == cookie.name })
+        #expect(await other.cookieStore.allCookies().isEmpty)
+      }
+      try await exercise()
+      try await WKWebsiteDataStore.remove(forIdentifier: first)
+      try await WKWebsiteDataStore.remove(forIdentifier: second)
     }
 
     @Test("An unmounted ephemeral session supports cookies independently of the default store")
