@@ -1,12 +1,12 @@
 package import SerenaCore
 private import SerenaMotion
-private import SerenaRender
 
 extension ScrollContainerEntry {
   /// The interaction machine owns the gesture. Physics also covers the time between a
   /// platform momentum handoff and the end of a rubber-band bounce.
   internal var phase: ScrollPhase {
-    switch interaction.state.phase {
+    if indicator.state.mode.captured { return .interacting }
+    return switch interaction.state.phase {
     case .mayBegin: .tracking
     case .dragging: .interacting
     case .springAnimation: .animating
@@ -39,6 +39,11 @@ extension ScrollCoordinator {
       {
         phaseChanges.append((id, observer, prior.phase, entry.phase))
       }
+    }
+    if entry.indicator.state.mode.axis != nil {
+      trackedIndicator = id
+    } else if trackedIndicator == id {
+      trackedIndicator = nil
     }
     containers[id] = entry
   }
@@ -78,12 +83,5 @@ extension RenderPipeline {
   /// Child displacement subtracted at paint time, including virtual bases and content alignment.
   package func childScrollOffsets() -> [NodeID: SIMD2<Float>] {
     scroll.containers.mapValues(\.childOffset)
-  }
-
-  package func setScrollIndicatorHover(for id: NodeID, hovered: Bool) {
-    guard var entry = scroll.containers[id], entry.indicatorHovered != hovered else { return }
-    entry.indicatorHovered = hovered
-    scroll.containers[id] = entry
-    backend.invalidateDamage()
   }
 }

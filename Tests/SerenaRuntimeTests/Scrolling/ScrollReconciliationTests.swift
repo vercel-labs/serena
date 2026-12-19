@@ -222,15 +222,18 @@ struct ScrollReconciliationTests {
       thumbWidth: 8, opacity: 0.15, hoverOpacity: 0.80, cornerRadius: 2,
       trackless: false, indicatorInsets: EdgeInsets(bottom: 8, trailing: 9)
     )
-    node.scrollIndicatorStyle = style
+    node.scrollIndicatorStyle = style.resolving(isDark: true)
     await session.commit(root: node, viewport: SIMD2(240, 200), at: 0)
     #expect(await pipeline.scrollGeometry(for: 1)?.contentSize.y == 800)
     await pipeline.setScrollOffset(for: 1, offset: SIMD2(0, 600))
     _ = try await pipeline.renderFrame(at: 0.01)
     _ = try await pipeline.renderFrame(at: 0.10)
     let normal = await pipeline.framebuffer()
-    await pipeline.setScrollIndicatorHover(for: 1, hovered: true)
-    _ = try await pipeline.renderFrame(at: 0.11)
+    let point = SIMD2<Float>(224, 150)
+    let hits = await pipeline.pick(at: point).hits
+    let response = await pipeline.updateIndicatorHover(hits: hits, at: point, timestamp: 0.11)
+    #expect(response.target == 1)
+    _ = try await pipeline.renderFrame(at: 0.41)
     let hover = await pipeline.framebuffer()
     #expect(hover.pixel(x: 224, y: 150).r > normal.pixel(x: 224, y: 150).r)
     #expect(hover.pixel(x: 224, y: 26).r > 0)
@@ -243,7 +246,7 @@ struct ScrollReconciliationTests {
       )
     )
     #expect(thumb.x == 220 && thumb.width == 8)
-    #expect(thumb.y + thumb.height == 188)
+    #expect(thumb.y + thumb.height == 189)
   }
 
   @Test("A scrollbar measures the unobscured content and stays between both overlays")
@@ -253,13 +256,14 @@ struct ScrollReconciliationTests {
     let pipeline = session.pipeline
     var node = Self.scroller(content: 300)
     node.scrollShowsIndicators = true
+    node.scrollIndicatorStyle = ScrollIndicatorStyle().resolving(isDark: true)
     node.scrollContentInsets = EdgeInsets(top: 40, bottom: 60)
     await session.commit(root: node, viewport: SIMD2(240, 200), at: 0)
     await pipeline.setScrollOffset(for: 1, offset: SIMD2(0, 200))
     _ = try await pipeline.renderFrame(at: 0.01)
     _ = try await pipeline.renderFrame(at: 0.10)
     let frame = await pipeline.framebuffer()
-    // The 92pt track ends at 136. A 100pt viewport shows one third of the 300pt document.
+    // The 94pt track ends at 137. A 100pt viewport shows one third of the 300pt document.
     #expect(frame.pixel(x: 234, y: 99).r == 0)
     #expect(frame.pixel(x: 234, y: 108).r > 0)
     #expect(frame.pixel(x: 234, y: 132).r > 0)
@@ -282,9 +286,9 @@ struct ScrollReconciliationTests {
     #expect(top.y == base.y)
     #expect(top.height < base.height && base.height - top.height <= 20)
     #expect(top.height == bottom.height)
-    #expect(abs(bottom.y + bottom.height - 596) < 0.001)
+    #expect(abs(bottom.y + bottom.height - 597) < 0.001)
     let extreme = try thumb(.greatestFiniteMagnitude)
-    #expect(extreme.height == 12 && extreme.y == 584)
+    #expect(extreme.height == 26 && extreme.y == 571)
   }
 
   @Test("An active native contact uses neither idle GPU drains nor continuous frames")
@@ -323,6 +327,6 @@ struct ScrollReconciliationTests {
         containerRect: rect, contentSize: SIMD2(240, 320), offset: SIMD2(0, 288), axis: .vertical
       )
     )
-    #expect(thumb.height == 12 && thumb.y == 16)
+    #expect(thumb.height == 13 && thumb.y == 16)
   }
 }

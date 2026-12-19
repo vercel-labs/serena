@@ -20,71 +20,46 @@ struct ScrollStateMachineTests {
     )
   }
 
-  @Test("ScrollBarFadeMachine fades in, holds after scrolling, then fades out")
+  @Test("Overlay appears at full opacity, holds after scrolling, then fades out")
   func scrollBarFadeLifecycle() {
     var runner = StateMachineRunner<ScrollBarFadeMachine>(initialState: .init())
-    #expect(runner.state.phase == .hidden)
-    #expect(runner.state.opacity == 0.0)
     #expect(runner.state.overlayState == nil)
-
-    let actEffects = runner.send(.activity(timestamp: 1.0, fallbackTimestamp: 1.0))
-    #expect(runner.state.phase == .fadingIn)
-    #expect(actEffects == .one(.scheduleFrame))
-    #expect(runner.attempts.current == Attempt(rawValue: 0))
-    #expect(runner.state.needsAnimationTick)
-
-    // Mid fade-in at 50% (0.04s of 0.08s)
-    _ = runner.send(.tick(now: 1.04, isScrollActive: true))
-    #expect(runner.state.phase == .fadingIn)
-    #expect(abs(runner.state.opacity - 0.5) < 0.01)
-
-    // Complete fade-in while scroll active -> .visible
-    let visEffects = runner.send(.tick(now: 1.09, isScrollActive: true))
+    runner.send(.activity(timestamp: 1, fallbackTimestamp: 1))
     #expect(runner.state.phase == .visible)
-    #expect(runner.state.opacity == 1.0)
-    #expect(visEffects == .one(.becameVisible))
+    #expect(runner.state.opacity == 1)
+    #expect(runner.state.needsAnimationTick)
+    runner.send(.tick(now: 1.01, isScrollActive: true))
     #expect(!runner.state.needsAnimationTick)
 
-    // Settled -> .holding
-    _ = runner.send(.settled(timestamp: 1.10, isScrollActive: false))
+    runner.send(.settled(timestamp: 1.1, isScrollActive: false))
+    runner.send(.tick(now: 1.59, isScrollActive: false))
     #expect(runner.state.phase == .holding)
-    #expect(runner.state.needsAnimationTick)
-
-    // Still holding before 0.75s
-    _ = runner.send(.tick(now: 1.50, isScrollActive: false))
-    #expect(runner.state.phase == .holding)
-    #expect(runner.state.opacity == 1.0)
-
-    // Past 0.75s -> .fadingOut with cubic decay
-    _ = runner.send(.tick(now: 2.00, isScrollActive: false))
+    #expect(runner.state.opacity == 1)
+    runner.send(.tick(now: 1.725, isScrollActive: false))
     #expect(runner.state.phase == .fadingOut)
-    #expect(runner.state.opacity > 0.0 && runner.state.opacity < 1.0)
+    #expect(abs(runner.state.opacity - 0.5) < 0.001)
 
-    // Mid-fade interruption by new activity reverses cleanly into .fadingIn from current opacity
-    let midOpacity = runner.state.opacity
-    _ = runner.send(.activity(timestamp: 2.01, fallbackTimestamp: 2.01))
-    #expect(runner.state.phase == .fadingIn)
-    #expect(abs(runner.state.opacity - midOpacity) < 1e-5)
-
-    // Large tick finishes fade-in, hold, and fade-out straight back to .hidden
-    let hideEffects = runner.send(.tick(now: 4.0, isScrollActive: false))
+    // A fresh wheel sample interrupts a fade and restarts the hold.
+    runner.send(.activity(timestamp: 1.75, fallbackTimestamp: 1.75))
+    #expect(runner.state.opacity == 1)
+    runner.send(.tick(now: 2.2, isScrollActive: false))
+    #expect(runner.state.phase == .holding)
+    let hideEffects = runner.send(.tick(now: 2.5, isScrollActive: false))
     #expect(runner.state.phase == .hidden)
-    #expect(runner.state.opacity == 0.0)
+    #expect(runner.state.opacity == 0)
     #expect(hideEffects == .one(.becameHidden))
   }
 
-  @Test("ScrollBarFadeMachine deferred timestamp syncs cleanly on first tick")
-  func scrollBarFadeDeferredSync() {
+  @Test("A programmatic offset starts its hold on the first frame after idle")
+  func scrollBarDeferredSync() {
     var runner = StateMachineRunner<ScrollBarFadeMachine>(initialState: .init())
-    _ = runner.send(.activity(timestamp: nil, fallbackTimestamp: 0.0))
-    #expect(runner.state.phase == .fadingIn)
-    // First tick after long idle at t = 100.0 syncs phase start instead of skipping fade-in.
-    _ = runner.send(.tick(now: 100.0, isScrollActive: false))
-    #expect(runner.state.phase == .fadingIn)
-    #expect(runner.state.opacity == 0.0)
-    _ = runner.send(.tick(now: 100.04, isScrollActive: false))
-    #expect(runner.state.phase == .fadingIn)
-    #expect(abs(runner.state.opacity - 0.5) < 0.02)
+    runner.send(.activity(timestamp: nil, fallbackTimestamp: 0))
+    runner.send(.tick(now: 100, isScrollActive: false))
+    #expect(runner.state.phase == .holding)
+    #expect(runner.state.lastActiveTimestamp == 100)
+    #expect(runner.state.opacity == 1)
+    runner.send(.tick(now: 100.75, isScrollActive: false))
+    #expect(runner.state.isHidden)
   }
 
   @Test("ScrollInteractionMachine native drag -> overscroll release suppresses OS momentum")

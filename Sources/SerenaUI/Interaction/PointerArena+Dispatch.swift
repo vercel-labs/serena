@@ -10,6 +10,7 @@ internal import SerenaRuntime
 extension PointerArena {
   internal func handlePointer(
     _ pointer: PointerEvent,
+    pick: (PickResult, [HitEntry], [PickHit]),
     at timestamp: Double,
     tables: CommitTableIndex,
     textSelection: TextSelectionCoordinator,
@@ -18,10 +19,7 @@ extension PointerArena {
     subtreeCache: SubtreeCacheStore,
     markNeedsPresent: () -> Void
   ) async {
-    let (result, presented, activeHits) = await pickAndUpdateHover(
-      pointer, tables: tables, textSelection: textSelection, session: session,
-      subtreeCache: subtreeCache, markNeedsPresent: markNeedsPresent
-    )
+    let (result, presented, activeHits) = pick
 
     switch pointer.phase {
     case .down:
@@ -136,6 +134,7 @@ extension PointerArena {
     markNeedsPresent: () -> Void,
     refreshNativeSurfaces: () async -> Void
   ) async throws {
+    if discardsInterruptedScroll(scroll) { return }
     if tables.hasScrollHandlers,
       await interceptScroll(
         scroll, at: timestamp, tables: tables, session: session, subtreeCache: subtreeCache,
@@ -158,10 +157,7 @@ extension PointerArena {
       tables.effectiveHits(from: $0, session: session, subtreeCache: subtreeCache)
     }
     let swiped = await handleSwipeScrollIfNeeded(
-      scroll,
-      tables: tables,
-      session: session,
-      timestamp: timestamp,
+      scroll, tables: tables, session: session, timestamp: timestamp,
       isInteractive: isInteractive,
       effectiveHits: filterHits,
       cancelScrollGesture: { nodeID, ts in
@@ -190,17 +186,17 @@ extension PointerArena {
       isInteractive(SemanticNodeID(targetNodeID.rawValue))
     else { return }
 
-    let changed = await session.pipeline.handleScrollGesture(
-      nodeID: targetNodeID,
-      delta: SIMD2(Double(scroll.delta.x), Double(scroll.delta.y)),
-      phase: Self.mapScrollPhase(scroll.phase),
-      momentumPhase: Self.mapMomentumPhase(scroll.momentumPhase),
-      isPrecise: scroll.isPrecise,
-      hasNativePhases: scroll.hasNativePhases,
-      deferUntilPresented: !renderInline,
-      timestamp: timestamp
+    let response = await session.pipeline.applyWheel(
+      scroll, target: targetNodeID, phase: Self.mapScrollPhase(scroll.phase),
+      momentum: Self.mapMomentumPhase(scroll.momentumPhase),
+      deferUntilPresented: !renderInline, timestamp: timestamp
     )
-    guard changed else { return }
+    guard response.changed else { return }
+    if let pick = response.revealed, state.phase == .idle {
+      await revealIndicatorUnderPointer(
+        pick, at: timestamp, tables: tables,
+        session: session, subtreeCache: subtreeCache)
+    }
     markNeedsPresent()
     try await finalizeScrollPostGesture(
       targetNodeID: targetNodeID,

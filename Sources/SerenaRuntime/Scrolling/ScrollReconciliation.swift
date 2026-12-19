@@ -21,14 +21,29 @@ extension ScrollContainerEntry {
 
   internal mutating func reconcile(_ spec: ScrollSpec) {
     let previousBounds = physics.maxOffset
-    let resized =
-      physics.viewportSize != spec.viewportSize || physics.contentSize != spec.contentSize
+    let viewportChanged = physics.viewportSize != spec.viewportSize
+    let resized = viewportChanged || physics.contentSize != spec.contentSize
+    // A stationary pointer may no longer be over the track after a resize.
+    if viewportChanged, indicator.state.pageTimer != nil { indicator.send(.stopPaging) }
     let inMotion = physics.isAnimating || physics.isCurrentlyDragging
     physics.contentSize = spec.contentSize
     physics.viewportSize = spec.viewportSize
     physics.axisLock = spec.axisLock
     showsIndicators = spec.scrollShowsIndicators
-    if !showsIndicators { _ = bar.send(.reset) }
+    if !showsIndicators {
+      bar.send(.reset)
+      indicator.send(.reset)
+    }
+    if let axis = indicator.state.mode.axis {
+      let vertical = axis == .vertical
+      let locked = spec.axisLock == (vertical ? .horizontal : .vertical)
+      let limit = vertical ? physics.maxOffset.y : physics.maxOffset.x
+      if spec.disabled || spec.indicatorStyle.thumbWidth <= 0 || locked
+        || limit <= ScrollInteractionMachine.scrollableAxisThreshold
+      {
+        indicator.send(.reset)
+      }
+    }
     virtualBaseOffset = spec.virtualScrollBaseOffset
     if spec.isVirtualScroll && spec.scrollJumpGeneration != jumpGeneration {
       // A jump explicitly cancels motion, even if the requested position did not change.
@@ -36,6 +51,7 @@ extension ScrollContainerEntry {
       physics.offset.y = min(virtualBaseOffset, physics.maxOffset.y)
       _ = interaction.send(.reset)
       _ = bar.send(.reset)
+      indicator.send(.reset)
       lastSyncedVirtualOffset = virtualBaseOffset
     } else {
       let delta = adjustment(spec, previousBounds: previousBounds)
@@ -65,7 +81,8 @@ extension ScrollContainerEntry {
       lastSyncedVirtualOffset = spec.virtualScrollBaseOffset
       return SIMD2(0, delta)
     }
-    guard let anchor = spec.sizeAnchor, !physics.isCurrentlyDragging, !physics.isAnimating,
+    guard let anchor = spec.sizeAnchor, !indicator.state.mode.captured,
+      !physics.isCurrentlyDragging, !physics.isAnimating,
       interaction.state.springTarget == nil
     else { return .zero }
     // A user who has scrolled away from an edge stays at their reading position.

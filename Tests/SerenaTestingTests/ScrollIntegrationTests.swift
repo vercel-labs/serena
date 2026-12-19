@@ -208,7 +208,6 @@ struct ScrollIntegrationTests {
     }
     let live = session.host.tables.cachedLiveNodeIDs
     let bucket = session.host.subtreeCache.scrollHost
-    #expect(bucket.styledContainers.isSubset(of: live))
     #expect(Set(bucket.scrollRegistrations.keys).isSubset(of: live))
     #expect(bucket.scrollRegistrations.count < 10)
     #expect(session.host.session.commitCount == 1)

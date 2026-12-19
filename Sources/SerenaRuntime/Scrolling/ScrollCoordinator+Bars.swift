@@ -3,11 +3,37 @@ import SerenaLayout
 import SerenaMotion
 import SerenaRender
 
+/// Track and thumb share the scroll container's untransformed coordinate space.
+/// The hit region includes the slot's padding, so users can grab at the window edge.
+internal struct ScrollBarGeometry: BitwiseCopyable, Sendable {
+  let thumb: LayoutRect
+  let track: LayoutRect
+  let hitRegion: LayoutRect
+
+  /// Snap only the painting. The pointer maps continuously through the unrounded travel.
+  /// The two axes round toward opposite ends of the track on a flipped display.
+  func paintedThumb(axis: ScrollBarAxis, scale: Float) -> LayoutRect {
+    let vertical = axis == .vertical
+    let i = vertical ? 1 : 0
+    let extent = thumb.size[i]
+    let length = max((extent * scale).rounded(.down) / scale, min(extent, 1 / scale))
+    let travel = track.size[i] - extent
+    let distance = thumb.origin[i] - track.origin[i]
+    let position = (distance * scale).rounded(vertical ? .down : .up) / scale
+    let limit = track.size[i] - length
+    let start = track.origin[i] + (distance >= travel ? limit : min(max(position, 0), limit))
+    if vertical {
+      return LayoutRect(x: thumb.x, y: start, width: thumb.width, height: length)
+    }
+    return LayoutRect(x: start, y: thumb.y, width: length, height: thumb.height)
+  }
+}
+
 extension ScrollCoordinator {
   private nonisolated static let scrollBarTrackMargin: Double = 3.0
-  private nonisolated static let scrollBarTrackPad: Double = 4.0
-  private nonisolated static let scrollBarMinBaseThumb: Double = 28.0
-  private nonisolated static let scrollBarMinScrunchedThumb: Double = 12.0
+  private nonisolated static let scrollBarTrackPad: Double = 3.0
+  private nonisolated static let scrollBarExpansion: Double = 5.0
+  private nonisolated static let scrollBarMinBaseThumb: Double = 26.0
   private nonisolated static let scrollBarScrollableThreshold: Double = 0.5
 
   internal func markScrollBarActive(
@@ -57,7 +83,7 @@ extension ScrollCoordinator {
       )
       let isActive =
         entry.physics.isAnimating || entry.physics.isCurrentlyDragging || gestureNeedsTick
-        || st.isOSMomentumActive || st.springTarget != nil
+        || st.isOSMomentumActive || st.springTarget != nil || entry.indicator.state.mode.captured
       result.append(
         VirtualScrollSyncEntry(
           nodeID: nodeID,
@@ -90,7 +116,7 @@ extension ScrollCoordinator {
       )
       let isActive =
         entry.physics.isAnimating || entry.physics.isCurrentlyDragging || gestureNeedsTick
-        || st.isOSMomentumActive || st.springTarget != nil
+        || st.isOSMomentumActive || st.springTarget != nil || entry.indicator.state.mode.captured
       if delta >= threshold || (!isActive && delta > 0.25) {
         return true
       }
@@ -180,8 +206,10 @@ extension RetainedSceneTree {
     )
     let extra = spec.indicatorStyle.indicatorInsets
     let track = EdgeInsets(
-      top: extra.top + covered.top, leading: extra.leading + covered.leading,
-      bottom: extra.bottom + covered.bottom, trailing: extra.trailing + covered.trailing
+      top: max(border, extra.top + covered.top),
+      leading: max(border, extra.leading + covered.leading),
+      bottom: max(border, extra.bottom + covered.bottom),
+      trailing: max(border, extra.trailing + covered.trailing)
     )
     return (track, covered)
   }
@@ -203,52 +231,23 @@ extension ScrollCoordinator {
     let style = spec.indicatorStyle
     let combined = min(max(entry.bar.state.opacity * opacity, 0), 1)
     guard combined > 0.001 else { return }
-    let alpha = entry.indicatorHovered ? style.hoverOpacity : style.opacity
+    let painter = ScrollBarPainter(
+      style: style, clip: clipState.contentClipPx, opacity: combined, scale: scale)
     let insets = sceneTree.indicatorInsets(for: payload, spec: spec)
     for index in 0..<2 {
+      let axis: ScrollBarAxis = index == 0 ? .vertical : .horizontal
+      let expansion = entry.indicatorExpansion(for: axis)
       guard
         let geometry = Self.barGeometry(
           containerRect: rect, contentSize: entry.physics.contentSize, offset: entry.physics.offset,
-          axis: index == 0 ? .vertical : .horizontal, axisLock: entry.physics.axisLock,
-          thumbWidth: style.thumbWidth, insets: insets.track,
-          contentInsets: insets.covered
+          axis: axis, axisLock: entry.physics.axisLock, thumbWidth: style.thumbWidth,
+          insets: insets.track, contentInsets: insets.covered, expansion: expansion
         )
       else { continue }
-      if !style.trackless {
-        Self.emitIndicator(
-          geometry.track, clipPx: clipState.contentClipPx, opacity: combined, alpha: 0.10,
-          radius: style.cornerRadius, scale: scale, into: &instances
-        )
-      }
-      Self.emitIndicator(
-        geometry.thumb, clipPx: clipState.contentClipPx, opacity: combined, alpha: alpha,
-        radius: style.cornerRadius, scale: scale, into: &instances
-      )
+      painter.emit(
+        geometry, axis: axis, expansion: expansion,
+        trackVisible: entry.indicatorTrackVisible(for: axis), into: &instances)
     }
-  }
-
-  private static func emitIndicator(
-    _ rect: LayoutRect,
-    clipPx: SIMD4<Float>,
-    opacity: Float,
-    alpha: Float,
-    radius: Float,
-    scale: Float,
-    into instances: inout UniqueArray<GPUInstance>
-  ) {
-    let rectPx = SIMD4<Float>(
-      rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
-    guard rectPx.z > 0, rectPx.w > 0, alpha > 0 else { return }
-    let radiusPx = min(radius, min(rect.width, rect.height) * 0.5) * scale
-    let fill = Color.srgb(red: 0.55, green: 0.57, blue: 0.62, alpha: alpha * opacity)
-    let border = Color.srgb(red: 0.12, green: 0.13, blue: 0.16, alpha: min(0.18, alpha) * opacity)
-    var inst = GPUInstance.roundedRect(
-      rect: rectPx, radius: radiusPx, fill: fill, border: border,
-      borderWidth: max(0.5 * scale, 0.5), clip: clipPx
-    )
-    inst.params.z = 0.5
-    inst.params.w = opacity
-    instances.append(inst)
   }
 
   internal nonisolated static func computeScrollBarThumb(
@@ -265,7 +264,7 @@ extension ScrollCoordinator {
     )?.thumb
   }
 
-  fileprivate nonisolated static func barGeometry(
+  internal nonisolated static func barGeometry(
     containerRect rect: LayoutRect,
     contentSize: SIMD2<Double>,
     offset: SIMD2<Double>,
@@ -273,9 +272,11 @@ extension ScrollCoordinator {
     axisLock: ScrollAxisLock,
     thumbWidth: Float,
     insets: EdgeInsets,
-    contentInsets: EdgeInsets = .zero
-  ) -> (thumb: LayoutRect, track: LayoutRect)? {
+    contentInsets: EdgeInsets = .zero,
+    expansion: Float = 0
+  ) -> ScrollBarGeometry? {
     guard rect.x.isFinite, rect.y.isFinite, rect.width.isFinite, rect.height.isFinite,
+      (rect.x + rect.width).isFinite, (rect.y + rect.height).isFinite,
       rect.width > insets.horizontal, rect.height > insets.vertical, thumbWidth > 0
     else { return nil }
     let hasVertical =
@@ -291,11 +292,18 @@ extension ScrollCoordinator {
     let x = Double(rect.x) + Double(insets.leading)
     let y = Double(rect.y) + Double(insets.top)
     let cross = vertical ? width : height
-    let thickness = min(Double(thumbWidth), cross)
+    // The hit strip reaches from the expanded thumb's inner edge to the viewport edge.
+    let slot = Double(thumbWidth) + Self.scrollBarTrackMargin + Self.scrollBarExpansion
+    // The expanded width appears only when the last whole point of growth is complete.
+    let growth = (Self.scrollBarExpansion * Double(expansion)).rounded(.down)
+    let thickness = min(Double(thumbWidth) + growth, cross)
     let side = (vertical ? x : y) + max(0, cross - Self.scrollBarTrackMargin - thickness)
-    let clearance = hasVertical && hasHorizontal ? Self.scrollBarTrackMargin + thickness : 0
-    let start = (vertical ? y : x) + Self.scrollBarTrackPad
-    let length = (vertical ? height : width) - 2 * Self.scrollBarTrackPad - clearance
+    // A fixed corner reservation keeps the thumb's travel stable as either axis expands.
+    let clearance = hasVertical && hasHorizontal ? slot : 0
+    let origin = vertical ? y : x
+    let extent = (vertical ? height : width) - clearance
+    let start = origin + Self.scrollBarTrackPad
+    let length = extent - 2 * Self.scrollBarTrackPad
     guard length > 0 else { return nil }
     // Exclude overlay chrome from both extents to measure the visible fraction without
     // changing the scroll range. Indicator-only margins shorten just the track.
@@ -306,13 +314,21 @@ extension ScrollCoordinator {
       contentExtent: (vertical ? contentSize.y : contentSize.x) - covered,
       offset: vertical ? offset.y : offset.x
     )
-    func segment(_ position: Double, _ extent: Double) -> LayoutRect {
+    func segment(
+      _ position: Double, _ extent: Double, side: Double, thickness: Double
+    ) -> LayoutRect {
       LayoutRect(
         x: Float(vertical ? side : position), y: Float(vertical ? position : side),
         width: Float(vertical ? thickness : extent), height: Float(vertical ? extent : thickness)
       )
     }
-    return (segment(span.position, span.length), segment(start, length))
+    return ScrollBarGeometry(
+      thumb: segment(span.position, span.length, side: side, thickness: thickness),
+      track: segment(start, length, side: side, thickness: thickness),
+      hitRegion: segment(
+        origin, extent, side: (vertical ? x : y) + max(0, cross - slot),
+        thickness: min(slot, cross))
+    )
   }
 
   private nonisolated static func computeThumbSpan(
@@ -323,60 +339,67 @@ extension ScrollCoordinator {
     offset: Double
   ) -> (position: Double, length: Double) {
     let maxScroll = max(contentExtent - viewportExtent, 1e-6)
-    let minimum = min(Self.scrollBarMinBaseThumb, trackLength / 2)
-    let baseThumb = max((viewportExtent / contentExtent) * trackLength, minimum)
     let safeOffset = offset.isFinite ? offset : 0.0
-    let overshoot: Double
-    if safeOffset < 0.0 {
-      overshoot = -safeOffset
-    } else if safeOffset > maxScroll {
-      overshoot = safeOffset - maxScroll
-    } else {
-      overshoot = 0.0
-    }
-    // The offset is already rubber-banded. Compress by at most one point per visible
-    // point of stretch and ease into the minimum length, keeping the outer cap pinned.
-    let floor = min(Self.scrollBarMinScrunchedThumb, baseThumb)
-    let room = baseThumb - floor
-    let thumbLength = overshoot > 0 ? floor + room * (room / (room + overshoot)) : baseThumb
-    let thumbPos: Double
-    if safeOffset <= 0.0 {
-      thumbPos = origin
-    } else if safeOffset >= maxScroll {
-      thumbPos = origin + (trackLength - thumbLength)
-    } else {
-      let progress = safeOffset / maxScroll
-      thumbPos = origin + progress * (trackLength - thumbLength)
-    }
-    return (position: thumbPos, length: thumbLength)
+    let clamped = min(max(safeOffset, 0), maxScroll)
+    // Rubber banding exposes space beyond the document. Measure only the portion still
+    // visible, retaining the same minimum and pinning the cap to the stretched edge.
+    let visible = max(viewportExtent - abs(safeOffset - clamped), 0)
+    let minimum = min(Self.scrollBarMinBaseThumb, trackLength / 2)
+    let length = max((visible / contentExtent) * trackLength, minimum)
+    let position = origin + (clamped / maxScroll) * (trackLength - length)
+    return (position, length)
   }
 }
 
 extension RenderPipeline {
-  /// Use the same inset track as the painter, in the hit's inverse-transformed coordinates.
-  package func isOverIndicator(_ hit: PickHit, at point: SIMD2<Float>) -> Bool {
+  internal func indicatorGeometry(_ hit: PickHit, axis: ScrollBarAxis) -> ScrollBarGeometry? {
     guard let payload = sceneTree.payloadsByID[hit.nodeID],
       let spec = payload.scrollSpec, spec.scrollShowsIndicators,
       let entry = scroll.containers[hit.nodeID]
-    else { return false }
-    let local = hit.transform.inverse?.apply(to: point) ?? point
+    else { return nil }
     let insets = sceneTree.indicatorInsets(for: payload, spec: spec)
-    for index in 0..<2 {
-      guard
-        let track = ScrollCoordinator.barGeometry(
-          containerRect: hit.rect, contentSize: entry.physics.contentSize,
-          offset: entry.physics.offset,
-          axis: index == 0 ? .vertical : .horizontal, axisLock: entry.physics.axisLock,
-          thumbWidth: spec.indicatorStyle.thumbWidth, insets: insets.track,
-          contentInsets: insets.covered
-        )?.track
-      else { continue }
-      if local.x >= track.x && local.x < track.x + track.width,
-        local.y >= track.y && local.y < track.y + track.height
-      {
-        return true
-      }
+    return ScrollCoordinator.barGeometry(
+      containerRect: hit.rect, contentSize: entry.physics.contentSize, offset: entry.physics.offset,
+      axis: axis, axisLock: entry.physics.axisLock, thumbWidth: spec.indicatorStyle.thumbWidth,
+      insets: insets.track, contentInsets: insets.covered,
+      expansion: entry.indicatorExpansion(for: axis)
+    )
+  }
+}
+
+private struct ScrollBarPainter {
+  let style: ScrollIndicatorStyle
+  let clip: SIMD4<Float>
+  let opacity: Float
+  let scale: Float
+
+  func emit(
+    _ geometry: ScrollBarGeometry,
+    axis: ScrollBarAxis,
+    expansion: Float,
+    trackVisible: Bool,
+    into instances: inout UniqueArray<GPUInstance>
+  ) {
+    let ink: Color = style.isDark ? .white : .black
+    // The track and thumb expand together, leaving the outer three points clear.
+    // Linear source-over alphas reproduce sRGB 243 over white and 42 over dark gray (31).
+    if !style.trackless || trackVisible {
+      let fill = ink.scaledOpacity(by: opacity * (style.isDark ? 0.0096 : 0.104))
+      emitSegment(geometry.track, fill: fill, into: &instances)
     }
-    return false
+    let alpha = style.opacity + (style.hoverOpacity - style.opacity) * expansion
+    guard alpha > 0 else { return }
+    let fill = ink.scaledOpacity(by: alpha * opacity)
+    emitSegment(geometry.paintedThumb(axis: axis, scale: scale), fill: fill, into: &instances)
+  }
+
+  private func emitSegment(
+    _ segment: LayoutRect, fill: Color, into instances: inout UniqueArray<GPUInstance>
+  ) {
+    let cap = min(segment.width, segment.height) * 0.5
+    let radius = min(style.radiusOverride ?? cap, cap)
+    instances.append(
+      .roundedRect(rect: segment.simd * scale, radius: radius * scale, fill: fill, clip: clip)
+    )
   }
 }

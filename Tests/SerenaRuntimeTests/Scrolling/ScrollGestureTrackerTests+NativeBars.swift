@@ -195,8 +195,8 @@ extension ScrollGestureTrackerTests {
         axis: .vertical, axisLock: .vertical
       )
     )
-    #expect(abs(topBase.y - 4.0) < 1e-4 && abs(topScrunched.y - 4.0) < 1e-4)
-    #expect(topScrunched.height < topBase.height - 5.0 && topScrunched.height >= 12.0)
+    #expect(abs(topBase.y - 3.0) < 1e-4 && abs(topScrunched.y - 3.0) < 1e-4)
+    #expect(topScrunched.height < topBase.height - 5.0 && topScrunched.height >= 26.0)
 
     let botBase = try #require(
       RenderPipeline.computeScrollBarThumb(
@@ -212,8 +212,8 @@ extension ScrollGestureTrackerTests {
     )
     #expect(abs(botBase.height - topBase.height) < 1e-4)
     #expect(abs(botScrunched.height - topScrunched.height) < 1e-4)
-    #expect(abs((botBase.y + botBase.height) - 396.0) < 1e-4)
-    #expect(abs((botScrunched.y + botScrunched.height) - 396.0) < 1e-4)
+    #expect(abs((botBase.y + botBase.height) - 397.0) < 1e-4)
+    #expect(abs((botScrunched.y + botScrunched.height) - 397.0) < 1e-4)
 
     // Horizontal scrunch symmetry and axis-lock filtering.
     let hBase = try #require(
@@ -228,7 +228,7 @@ extension ScrollGestureTrackerTests {
         axis: .horizontal, axisLock: .horizontal
       )
     )
-    #expect(abs(hBase.x - 4.0) < 1e-4 && abs(hScrunched.x - 4.0) < 1e-4)
+    #expect(abs(hBase.x - 3.0) < 1e-4 && abs(hScrunched.x - 3.0) < 1e-4)
     #expect(hScrunched.width < hBase.width - 5.0)
     #expect(
       RenderPipeline.computeScrollBarThumb(
@@ -238,7 +238,7 @@ extension ScrollGestureTrackerTests {
     )
   }
 
-  @Test("Overlay scrollbar auto-fades 0->1 (0.08s) -> hold (0.75s) -> fade (0.30s) -> 0")
+  @Test("Overlay scrollbar appears immediately, holds for 0.50s and fades over 0.25s")
   func overlayScrollBarAutoFadeLifecycle() async throws {
     let (_, pipeline) = await Self.makeScrollSession(
       contentHeight: 2_000.0, viewportHeight: 400.0, showsIndicators: true
@@ -252,24 +252,19 @@ extension ScrollGestureTrackerTests {
     #expect(await pipeline.hasActiveAnimations)
 
     _ = try await pipeline.renderFrame(at: 1.04)
-    let fadeInBar = try #require(await pipeline.scrollBarOverlayState(for: 1))
-    #expect(fadeInBar.phase == .fadingIn && fadeInBar.opacity > 0.4 && fadeInBar.opacity < 0.6)
-
-    _ = try await pipeline.renderFrame(at: 1.08)
     let holdStartBar = try #require(await pipeline.scrollBarOverlayState(for: 1))
     #expect(holdStartBar.phase == .holding && abs(holdStartBar.opacity - 1.0) < 1e-4)
     let pillPx = await pipeline.framebuffer().pixel(x: 233, y: 15)
     #expect(pillPx.r > 20 && pillPx.b > 20)
 
-    _ = try await pipeline.renderFrame(at: 1.70)
+    _ = try await pipeline.renderFrame(at: 1.49)
     #expect(await pipeline.scrollBarOverlayState(for: 1)?.opacity == 1.0)
 
-    _ = try await pipeline.renderFrame(at: 1.98)
+    _ = try await pipeline.renderFrame(at: 1.625)
     let fadeOutBar = try #require(await pipeline.scrollBarOverlayState(for: 1))
-    #expect(
-      fadeOutBar.phase == .fadingOut && fadeOutBar.opacity > 0.05 && fadeOutBar.opacity < 0.25)
+    #expect(fadeOutBar.phase == .fadingOut && abs(fadeOutBar.opacity - 0.5) < 0.001)
 
-    _ = try await pipeline.renderFrame(at: 2.14)
+    _ = try await pipeline.renderFrame(at: 1.75)
     #expect(await pipeline.scrollBarOverlayState(for: 1) == nil)
     #expect(!(await pipeline.hasActiveAnimations))
   }
@@ -376,10 +371,10 @@ extension ScrollGestureTrackerTests {
   }
 
   @Test(
-    "Idle-wake setScrollOffset + scroll preserves fade-in, hidden .ended syncs, & cancel suppresses"
+    "Idle-wake offset and scroll restart the hold, hidden end syncs and cancel suppresses"
   )
   func idleWakeBarSyncHiddenMomentumEndAndSyntheticCancel() async throws {
-    // 1. Blocker 3: 5 s idle + setScrollOffset(at: nil) + timestamped scroll keeps fade-in intact.
+    // A timestamped scroll after idle starts a fresh hold.
     let (_, barPipe) = await Self.makeScrollSession(
       contentHeight: 2_000.0, viewportHeight: 400.0, showsIndicators: true
     )
@@ -388,9 +383,8 @@ extension ScrollGestureTrackerTests {
       nodeID: 1, delta: SIMD2(0, 12.0), phase: .discrete, isPrecise: false, timestamp: 5.00
     )
     _ = try await barPipe.renderFrame(at: 5.04)
-    let midFadeIn = try #require(await barPipe.scrollBarOverlayState(for: 1))
-    #expect(midFadeIn.phase == .fadingIn && midFadeIn.opacity > 0.4 && midFadeIn.opacity < 0.6)
-    _ = try await barPipe.renderFrame(at: 5.08)
+    #expect(await barPipe.scrollBarOverlayState(for: 1)?.opacity == 1)
+    _ = try await barPipe.renderFrame(at: 5.49)
     #expect(await barPipe.scrollBarOverlayState(for: 1)?.phase == .holding)
     _ = try await barPipe.renderFrame(at: 6.14)
     #expect(await barPipe.scrollBarOverlayState(for: 1) == nil)

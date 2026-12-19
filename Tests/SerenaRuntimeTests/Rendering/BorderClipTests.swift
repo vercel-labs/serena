@@ -86,23 +86,25 @@ struct BorderClipTests {
         )
       ]
     )
-    if virtual {
-      root.scrollContentInsets = .all(10)
-      root.scrollIndicatorStyle = ScrollIndicatorStyle(indicatorInsets: .all(4))
-    }
+    if virtual { root.scrollContentInsets = .all(10) }
+    root.scrollIndicatorStyle = ScrollIndicatorStyle(
+      indicatorInsets: virtual ? .all(4) : .zero
+    ).resolving(isDark: true)
     await session.commit(root: root, viewport: SIMD2(100, 100), at: 0)
     await pipeline.setScrollOffset(for: 1, offset: SIMD2(40, 40))
     _ = try await pipeline.renderFrame(at: 0.01)
     _ = try await pipeline.renderFrame(at: 0.10)
     let frame = await pipeline.framebuffer()
     let side = virtual ? 80 : 84
-    let picks = await pipeline.pick(at: SIMD2(50, 50))
-    let hit = try #require(picks.hits.first { $0.nodeID == 1 })
     #expect(frame.pixel(x: side, y: 24).r > 0)
     #expect(frame.pixel(x: 24, y: side).r > 0)
-    #expect(await pipeline.isOverIndicator(hit, at: SIMD2(Float(side), 24)))
-    #expect(await pipeline.isOverIndicator(hit, at: SIMD2(24, Float(side))))
-    #expect(await !pipeline.isOverIndicator(hit, at: SIMD2(94, 24)))
-    #expect(await !pipeline.isOverIndicator(hit, at: SIMD2(24, 94)))
+    func overIndicator(_ point: SIMD2<Float>) async -> Bool {
+      let hits = await pipeline.pick(at: point).hits
+      return await pipeline.updateIndicatorHover(hits: hits, at: point, timestamp: 0.11).target == 1
+    }
+    #expect(await overIndicator(SIMD2(Float(side), 24)))
+    #expect(await overIndicator(SIMD2(24, Float(side))))
+    #expect(await !overIndicator(SIMD2(94, 24)))
+    #expect(await !overIndicator(SIMD2(24, 94)))
   }
 }

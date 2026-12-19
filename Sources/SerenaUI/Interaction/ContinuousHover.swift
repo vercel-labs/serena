@@ -83,14 +83,24 @@ internal struct ContinuousHoverState {
 extension SerenaAppHost {
   /// Re-pick the committed presentation without synthesizing a pointer move or drag.
   internal func refreshStationaryHover() async {
-    guard tables.hasHoverHandlers, let point = pointerArena.lastPointerPosition else { return }
-    let (result, presented, redraw) = await session.pipeline.pickPointer(
+    guard tables.hasHoverHandlers || pointerArena.hoveredIndicatorID != nil,
+      let point = pointerArena.lastPointerPosition
+    else { return }
+    let (result, presented, redraw, _) = await session.pipeline.pickPointer(
       at: point, lastPosition: point, pressed: pointerArena.primaryDown,
       includePresentation: !pointerArena.gestureHost.coordinateSpaceNodeIDs.isEmpty
     )
     guard pointerArena.lastPointerPosition == point else { return }
+    let hits = effectiveHits(from: result.hits)
+    if pointerArena.hoveredIndicatorID != nil {
+      await pointerArena.syncIndicatorHover(
+        result, at: lastTimestamp, tables: tables, session: session, subtreeCache: subtreeCache,
+        markNeedsPresent: { needsPresent = true }
+      )
+    }
     if pointerArena.updateHoverState(
-      for: .moved, hits: effectiveHits(from: result.hits), actions: tables.actionsByNodeID,
+      for: .moved, hits: pointerArena.hoveredIndicatorID == nil ? hits : [],
+      actions: tables.actionsByNodeID,
       session: session, presented: presented, stationary: true
     ) || redraw {
       needsPresent = true
@@ -107,9 +117,10 @@ extension PointerArena {
   }
 
   internal func pickAndUpdateHover(
-    _ pointer: PointerEvent, tables: CommitTableIndex, textSelection: TextSelectionCoordinator,
+    _ pointer: PointerEvent, at timestamp: Double,
+    tables: CommitTableIndex, textSelection: TextSelectionCoordinator,
     session: AppSession, subtreeCache: SubtreeCacheStore, markNeedsPresent: () -> Void
-  ) async -> (PickResult, [HitEntry], [PickHit]) {
+  ) async -> (result: PickResult, presented: [HitEntry], activeHits: [PickHit]) {
     if pointer.phase == .exited || pointer.phase == .cancelled {
       lastPointerPosition = nil
     } else if pointer.position.x.isFinite && pointer.position.y.isFinite {
@@ -126,15 +137,22 @@ extension PointerArena {
       case .exited, .cancelled: false
       case .entered, .moved: primaryDown
       }
-    let (result, presented, redraw) = await session.pipeline.pickPointer(
+    let (result, presented, redraw, hasIndicators) = await session.pipeline.pickPointer(
       at: pointer.position, lastPosition: lastPointerPosition, pressed: pressed,
       includePresentation: needsPresentation
     )
     let activeHits = tables.effectiveHits(
       from: result.hits, session: session, subtreeCache: subtreeCache
     )
+    if (state.phase == .idle && hasIndicators) || hoveredIndicatorID != nil {
+      await syncIndicatorHover(
+        result, at: timestamp, tables: tables, session: session, subtreeCache: subtreeCache,
+        markNeedsPresent: markNeedsPresent
+      )
+    }
     if updateHoverState(
-      for: pointer.phase, hits: activeHits, actions: tables.actionsByNodeID, session: session,
+      for: pointer.phase, hits: hoveredIndicatorID == nil ? activeHits : [],
+      actions: tables.actionsByNodeID, session: session,
       presented: presented
     ) || redraw {
       markNeedsPresent()

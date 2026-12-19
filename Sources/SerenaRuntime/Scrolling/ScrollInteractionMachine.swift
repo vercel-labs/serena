@@ -193,6 +193,8 @@ package enum ScrollInteractionMachine: StateMachine {
     case fling(velocity: SIMD2<Double>)
     case tickInactivity(now: Double, physics: PhysicsSnapshot)
     case translateSpring(by: SIMD2<Double>)
+    case arrestMomentum(timestamp: Double)
+    case indicatorPage(timestamp: Double, target: SIMD2<Double>)
     case clearPendingEndTimestamp
     case springSettled
     case physicsSettled
@@ -256,6 +258,20 @@ package enum ScrollInteractionMachine: StateMachine {
         state.phase = .springAnimation(target: animation, attempt: attempt)
       }
       return .none
+    case .arrestMomentum(let timestamp):
+      // Fence queued native momentum after catching a coasting thumb.
+      state.velocityRing.reset()
+      state.lastEventTimestamp = max(timestamp, state.lastEventTimestamp ?? timestamp)
+      state.phase = .suppressingOSMomentum(lastEventTimestamp: timestamp, attempt: sequence.next())
+      state.pendingEndTimestamp = nil
+      return .one(.endDrag(velocity: .zero))
+    case .indicatorPage(let timestamp, let target):
+      // Retarget while preserving the velocity of a held track's previous step.
+      state.phase = .springAnimation(
+        target: ScrollSpringTarget(target: target, spring: discreteWheelSpring),
+        attempt: sequence.next())
+      state.pendingEndTimestamp = timestamp
+      return .one(.markChanged)
     case .clearPendingEndTimestamp:
       state.pendingEndTimestamp = nil
       return .none

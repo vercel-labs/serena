@@ -124,7 +124,7 @@ struct DesktopScrollTests {
     .timeLimit(.minutes(1)), arguments: HoldWake.allCases)
   func indicatorHold(wake: HoldWake) async throws {
     let state = try await makeHoldingState()
-    try #require(await state.renderPipeline.frameDemand == .deadline(0.87))
+    try #require(await state.renderPipeline.frameDemand == .deadline(0.62))
     let clock = VirtualClock(start: .init(offset: .milliseconds(130)))
     let limit = wake == .sessionTimeout ? 0.25 : nil
     let ctx = makeContext(state, maxFrames: 1, maxDuration: limit) { clock.now.seconds }
@@ -139,7 +139,7 @@ struct DesktopScrollTests {
     #expect(ctx.statsStore.framesPresented == 0)
     switch wake {
     case .expiry:
-      clock.advance(by: .milliseconds(739))
+      clock.advance(by: .milliseconds(489))
       #expect(clock.waiterCount == 1)
       #expect(await state.renderPipeline.renderedFrameCount == before)
       clock.advance(by: .milliseconds(2))
@@ -322,6 +322,49 @@ struct DesktopScrollTests {
     app.root = AnyView(Box().frame(width: 80, height: 30).windowDragRegion())
     _ = await state.commitScene(at: 0.02, collectSemanticTree: false)
     #expect(app.windowDragRegions().first?.width == 80)
+    await state.clearWakeAndDetachSurface()
+  }
+}
+
+extension DesktopScrollTests {
+  @Test("A stale presentation wake cannot publish a pending thumb drag or release")
+  func batchedThumbObservation() async throws {
+    var phases: [ScrollPhase] = []
+    var offsets: [Float] = []
+    let state = try await makeState(
+      AnyView(
+        ScrollView { Box().frame(width: 240, height: 600) }
+          .frame(width: 240, height: 200)
+          .onScrollPhaseChange { _, phase in phases.append(phase) }
+          .onScrollGeometryChange(for: Float.self, of: { $0.contentOffset.y }) { _, y in
+            offsets.append(y)
+          }))
+    _ = try await state.dispatchBatch(
+      [scroll(0, 40, phase: .began), scroll(0, 0, phase: .ended)], elapsedSeconds: { 0.01 })
+    _ = try await state.renderPipeline.renderAndPresentFrame(at: 0.02)
+    await state.syncVirtualScrollIfNeeded()
+    phases.removeAll()
+    offsets.removeAll()
+
+    func pointer(_ phase: PointerPhase, _ y: Float) -> HostEvent {
+      .pointer(PointerEvent(position: SIMD2(234, y), button: .primary, phase: phase))
+    }
+    _ = try await state.dispatchBatch(
+      [pointer(.down, 30), pointer(.moved, 100)], elapsedSeconds: { 0.04 })
+    await state.syncVirtualScrollIfNeeded()
+    #expect(phases.isEmpty && offsets.isEmpty)
+    _ = try await state.renderPipeline.renderAndPresentFrame(at: 0.05)
+    await state.syncVirtualScrollIfNeeded()
+    #expect(phases == [.interacting])
+    #expect(offsets.count == 1 && offsets[0] > 200)
+
+    _ = try await state.dispatchBatch([pointer(.up, 220)], elapsedSeconds: { 0.06 })
+    await state.syncVirtualScrollIfNeeded()
+    #expect(phases == [.interacting] && offsets.count == 1)
+    _ = try await state.renderPipeline.renderAndPresentFrame(at: 0.07)
+    await state.syncVirtualScrollIfNeeded()
+    #expect(phases == [.interacting, .idle])
+    #expect(offsets.count == 2 && offsets.last == 400)
     await state.clearWakeAndDetachSurface()
   }
 }

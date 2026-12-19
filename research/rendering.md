@@ -188,8 +188,8 @@ then sleep until the later deadline. Run
 coverage of these transitions, coalescing, shutdown and clock failure.
 
 Run `SERENA_RENDER_WAIT_SPIKE=1 swift test --filter DesktopRenderWaitSpikeTests` to
-measure a full 750 ms hold and requests arriving 12–75 ms into it. The
-[probe](../Tests/SerenaDesktopTests/DesktopRenderWaitSpikeTests.swift) uses a mock
+measure a full 500 ms [scrollbar hold](scroll-indicators.md) and requests arriving
+12–75 ms into it. The [probe](../Tests/SerenaDesktopTests/DesktopRenderWaitSpikeTests.swift) uses a mock
 window, a 120 Hz fallback clock and the desktop worker. It counts deadline sleeps and
 timestamps entry to presentation. The measurements exclude native display callbacks,
 GPU execution and scanout.
@@ -200,8 +200,8 @@ timings depend on task scheduling and system load.
 
 | Interval | Trials | Median | 95th percentile | Maximum |
 | --- | ---: | ---: | ---: | ---: |
-| Deadline to presentation entry | 16 | 3.82 ms | 5.24 ms | 5.24 ms |
-| Render request to presentation entry | 64 | 0.098 ms | 0.598 ms | 1.791 ms |
+| Deadline to presentation entry | 16 | 3.991 ms | 5.115 ms | 5.115 ms |
+| Render request to presentation entry | 64 | 0.060 ms | 0.102 ms | 2.250 ms |
 
 ## Record identity and paint order
 

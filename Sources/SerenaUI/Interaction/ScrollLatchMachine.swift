@@ -13,18 +13,47 @@ internal enum ScrollLatchMachine: PureStateMachine {
     var owner: Owner?
     var phase: ScrollInputPhase?
     var unphasedTime: Double?
+    var interrupted = false
   }
   enum Event: Sendable {
     case sample(ScrollEvent)
+    case interrupt
+    case drain(ScrollEvent, captured: Bool)
     case latch(Owner, ScrollEvent)
     case reset
   }
 
-  static func step(state: inout State, event: Event) -> Effects<Owner> {
+  enum Effect: Sendable {
+    case deliver(Owner)
+    case discard
+  }
+
+  static func step(state: inout State, event: Event) -> Effects<Effect> {
     switch event {
     case .reset:
       state = State()
       return .none
+    case .interrupt:
+      state = State(interrupted: true)
+      return .none
+    case .drain(let scroll, let captured):
+      // Native finger-up may hand off to momentum. Never re-pick the tail over a sibling.
+      let fresh =
+        scroll.phase == .mayBegin || scroll.phase == .began
+        || scroll.phase == .discrete || (scroll.phase == .changed && !scroll.hasNativePhases)
+      if fresh && !captured {
+        state = State()
+        return .none
+      }
+      let terminal =
+        scroll.phase == .cancelled || scroll.momentumPhase == .ended
+        || scroll.momentumPhase == .cancelled
+      if terminal {
+        state = State()
+      } else if scroll.hasNativePhases || scroll.phase == .momentum {
+        state = State(interrupted: true)
+      }
+      return .one(.discard)
     case .latch(let owner, let scroll):
       state.owner = owner
       settle(&state, after: scroll)
@@ -41,7 +70,7 @@ internal enum ScrollLatchMachine: PureStateMachine {
       }
       guard let owner = state.owner else { return .none }
       settle(&state, after: scroll)
-      return .one(owner)
+      return .one(.deliver(owner))
     }
   }
 
@@ -79,11 +108,32 @@ extension PointerArena {
     var primary: NodeID { targets.primary }
   }
 
+  internal func interruptScrollForIndicator(
+    at time: Double, tables: CommitTableIndex, bucket: ScrollHostBucket
+  ) {
+    let interrupted =
+      activeScrollGesture != nil || bucket.activeMomentumScrollNodeID != nil
+      || activeSwipeScrollNodeID != nil || scrollLatch.owner != nil
+    cancelLatchedScroll(at: time, tables: tables)
+    if interrupted { _ = ScrollLatchMachine.step(state: &scrollLatch, event: .interrupt) }
+  }
+
+  internal func discardsInterruptedScroll(_ scroll: ScrollEvent) -> Bool {
+    let captured = if case .indicatorCaptured = state.phase { true } else { false }
+    guard captured || scrollLatch.interrupted else { return false }
+    let effects = ScrollLatchMachine.step(
+      state: &scrollLatch, event: .drain(scroll, captured: captured)
+    )
+    return !effects.isEmpty
+  }
+
   internal func interceptScroll(
     _ scroll: ScrollEvent, at timestamp: Double, tables: CommitTableIndex,
     session: AppSession, subtreeCache: SubtreeCacheStore, markNeedsPresent: () -> Void
   ) async -> Bool {
-    if case .one(let owner) = ScrollLatchMachine.step(state: &scrollLatch, event: .sample(scroll)) {
+    if case .one(.deliver(let owner)) = ScrollLatchMachine.step(
+      state: &scrollLatch, event: .sample(scroll)
+    ) {
       if let handlers = tables.actionsByNodeID[owner.id]?.inputHandlers.scroll,
         handlers.indices.contains(owner.index),
         tables.isEffectivelyInteractive(

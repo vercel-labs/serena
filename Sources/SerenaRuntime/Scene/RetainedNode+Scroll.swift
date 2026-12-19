@@ -110,27 +110,53 @@ public enum ScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
 /// The indicator track also respects any content insets reserved for overlay chrome.
 @frozen
 public struct ScrollIndicatorStyle: BitwiseCopyable, Sendable, Equatable, Hashable {
+  /// Collapsed thumb thickness. Zero suppresses both painting and hit testing.
   public let thumbWidth: Float
-  public let opacity: Float
-  public let hoverOpacity: Float
-  public let cornerRadius: Float
+  /// Linear alpha of the thumb, resolved against the scroll view's color scheme.
+  public var opacity: Float { opacityOverride ?? (isDark ? 0.314 : 0.784) }
+  public var hoverOpacity: Float {
+    hoverOpacityOverride ?? opacityOverride ?? (isDark ? 0.331 : 0.784)
+  }
+  public var cornerRadius: Float { radiusOverride ?? thumbWidth / 2 }
+  /// Hide the track until the pointer enters the scrollbar.
   public let trackless: Bool
-  public let indicatorInsets: EdgeInsets
+  public private(set) var indicatorInsets: EdgeInsets
+  private let opacityOverride: Float?
+  private let hoverOpacityOverride: Float?
+  internal let radiusOverride: Float?
+  internal private(set) var isDark = false
+
+  package func resolving(
+    isDark: Bool, margins: EdgeInsets = .zero, virtualContentMargins: EdgeInsets = .zero
+  ) -> Self {
+    var style = self
+    style.isDark = isDark
+    guard margins != .zero || virtualContentMargins != .zero else { return style }
+    // A virtual list's content insets already include its content margins. The track
+    // adjustment can be negative when the indicator sits closer to the viewport edge.
+    let extra = Self.sanitized(margins)
+    let padding = Self.sanitized(virtualContentMargins)
+    style.indicatorInsets = EdgeInsets(
+      top: indicatorInsets.top + extra.top - padding.top,
+      leading: indicatorInsets.leading + extra.leading - padding.leading,
+      bottom: indicatorInsets.bottom + extra.bottom - padding.bottom,
+      trailing: indicatorInsets.trailing + extra.trailing - padding.trailing
+    )
+    return style
+  }
 
   public init(
-    thumbWidth: Float = 6.5,
-    opacity: Float = 0.52,
+    thumbWidth: Float = 6,
+    opacity: Float? = nil,
     hoverOpacity: Float? = nil,
     cornerRadius: Float? = nil,
     trackless: Bool = true,
     indicatorInsets: EdgeInsets = .zero
   ) {
-    self.thumbWidth = thumbWidth.isFinite ? max(thumbWidth, 0) : 6.5
-    self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0.52
-    let hover = hoverOpacity ?? self.opacity
-    self.hoverOpacity = hover.isFinite ? min(max(hover, 0), 1) : self.opacity
-    let radius = cornerRadius ?? self.thumbWidth / 2
-    self.cornerRadius = radius.isFinite ? max(radius, 0) : self.thumbWidth / 2
+    self.thumbWidth = thumbWidth.isFinite ? max(thumbWidth, 0) : 6
+    self.opacityOverride = opacity.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil }
+    self.hoverOpacityOverride = hoverOpacity.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil }
+    self.radiusOverride = cornerRadius.flatMap { $0.isFinite ? max($0, 0) : nil }
     self.trackless = trackless
     self.indicatorInsets = Self.sanitized(indicatorInsets)
   }

@@ -1,3 +1,4 @@
+private import SerenaA11y
 import SerenaCore
 import SerenaLayout
 import SerenaRuntime
@@ -60,30 +61,23 @@ extension GeometryPreferenceStore {
 }
 
 extension SerenaAppHost {
-  internal func syncIndicatorHover() async {
-    let bucket = subtreeCache.scrollHost
-    guard !bucket.styledContainers.isEmpty || !bucket.hoveredContainers.isEmpty else { return }
-    var next: Set<NodeID> = []
-    if let point = pointerArena.lastPointerPosition {
-      for hit in pointerArena.lastHoverHits where bucket.styledContainers.contains(hit.nodeID) {
-        if await session.pipeline.isOverIndicator(hit, at: point) { next.insert(hit.nodeID) }
-      }
-    }
-    let changed = bucket.hoveredContainers.symmetricDifference(next)
-    guard !changed.isEmpty else { return }
-    bucket.hoveredContainers = next
-    for id in changed {
-      await session.pipeline.setScrollIndicatorHover(for: id, hovered: next.contains(id))
-    }
-    needsPresent = true
-  }
-
   /// One drain preserves transitions that happen between two displayed frames. The same
   /// path handles headless input and the desktop render worker's final settling tick.
   internal func deliverScrollUpdates(
     afterCommit: Bool = false, presented: Bool = false
   ) async {
-    let observesHover = tables.hasHoverHandlers && pointerArena.lastPointerPosition != nil
+    // Capture suppresses ordinary hover while the pointer is held. A new modal scope
+    // must stop track repeat even if no pointer movement follows the commit.
+    if afterCommit, let owner = pointerArena.hoveredIndicatorID,
+      !tables.allowsPointer(
+        SemanticNodeID(owner.rawValue), session: session, subtreeCache: subtreeCache
+      )
+    {
+      await cancelIndicatorInteraction(at: lastTimestamp, inDesktopBatch: false)
+    }
+    let observesHover =
+      (tables.hasHoverHandlers || pointerArena.hoveredIndicatorID != nil)
+      && pointerArena.lastPointerPosition != nil
     let pipeline = session.pipeline
     guard
       let updates = await pipeline.takeScrollUpdates(
@@ -105,6 +99,13 @@ extension SerenaAppHost {
     if observesHover && presented && !relaidOut { await refreshStationaryHover() }
     if checkSelection && !newCommit { await reportTextSelection() }
     for event in updates.phases {
+      // A page click or snap can finish well after release, without another input sample.
+      if event.to == .idle,
+        bucket.scrollRegistrations[event.nodeID]?.positionBinding?.wrappedValue
+          .isPositionedByUser == true
+      {
+        await syncUserScrollPosition(for: event.nodeID)
+      }
       bucket.scrollRegistrations[event.nodeID]?.phaseChange?(event.from, event.to)
     }
     if geometry.hasScrollAncestors {

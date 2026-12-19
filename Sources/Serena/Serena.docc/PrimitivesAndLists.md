@@ -174,6 +174,12 @@ tessellator's work or output limits, the entire fill is omitted rather than trun
 - **Indicators, snapping, axis locking, edge fades, and geometry**: Configure `.scrollIndicators(_:)`, `.scrollTargetBehavior(_:)` (`.free`, `.viewAligned`, `.paging` resolved by `ScrollSnapPlanner`), `.scrollGestureAxisLock(_:)`, `.scrollEdgeEffectStyle(_:for:)` (lowered directly onto GPU `clipFade`), and `.onScrollGeometryChange(for:of:action:)`.
 - **Sticky ``Section`` headers**: Wrap grouped content in ``Section`` inside a vertical ``ScrollView``, declarative ``List``, or ``LazyVStack`` (`pinnedViews: [.sectionHeaders]`) to attach GPU-pinned sticky headers resolved in `Double`-precision virtual coordinates by `StickySectionMath`.
 
+Scrolling reveals an overlay indicator. Hover over the visible indicator to expand
+the thumb and show the track. Drag the thumb to scrub through the document, even
+when the pointer leaves the track. A track click moves one page. Option-click
+centers the thumb at the pointer and starts a drag. Hidden indicators let clicks
+reach the content beneath them.
+
 ## Declarative and million-row variable-height List, lazy stacks, and grids
 
 ``List``, ``LazyVStack``, ``LazyHStack``, ``LazyVGrid``, and ``LazyHGrid`` support both declarative ``ViewBuilder`` composition (``Section``, `ForEach`, static rows, `PinnedScrollableViews`, and ``GridItem`` tracks) and `O(1)` realized-node virtualization backed by `VariableHeightIndex` and ``ListController``:
@@ -182,7 +188,7 @@ tessellator's work or output limits, the entire fill is omitted rather than trun
 - Supply a stable ID for each row to preserve its state and focus through edits. For large feeds, conform to ``SpliceableCollection`` and supply a versioned edit journal plus inverse key lookup. A contiguous edit takes O(log N) time plus processing for supplied measurements. Ordinary keyed collections use O(N) prefix and suffix comparison. For an indexed data source, call `applySplice(removing:inserting:anchor:)` when the model changes.
 - Set `autoMeasureRowHeights: true` to lay out the visible slice in flow order. Use `seedMeasuredHeights(_:)` and `exportMeasuredHeights()` for a per-thread measurement cache. Restore a reading position with `scrollTo(id:anchor:offset:fallbackBefore:)`. A positive offset scrolls into the row. Supply earlier keys nearest first.
 - Use `.defaultScrollAnchor(.bottom, for: .initialOffset)` to open at the newest row. Apply the `.sizeChanges` role to keep following arrivals while pinned. A bottom `.safeAreaInset` overlays a vertical feed and reserves space at its end for the composer. Geometry observers report the visual position as the feed moves.
-- Use `.onScrollPhaseChange` to observe tracking, interaction, deceleration, animation and settlement. `.scrollDisabled(true)` blocks wheel gestures and permits explicit jumps. `.scrollIndicatorStyle` controls thumb width, radius, opacity, hover and track insets.
+- Use `.onScrollPhaseChange` to observe tracking, interaction, deceleration, animation and settlement. `.scrollDisabled(true)` blocks wheel gestures and scrollbar input while permitting explicit jumps. `.scrollIndicatorStyle` controls thumb width, radius, opacity, hover and track insets.
 - **Anchor-locked height measurement**: Calling `ListController.reportMeasuredHeight(at:height:anchorIndex:)` adjusts `scrollOffset` atomically whenever rows above the visible anchor change height, preventing scroll jumps.
 - **Overscan**: `ListController.needsWindowCommit(forScrollOffset:)` skips view lowering while scrolling stays within the materialized overscan window.
 

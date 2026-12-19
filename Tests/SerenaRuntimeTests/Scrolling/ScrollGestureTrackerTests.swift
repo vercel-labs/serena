@@ -16,7 +16,7 @@ struct ScrollGestureTrackerTests {
     let session = await AppSession.start(
       width: 240, height: Int(viewportHeight), clearColor: .black)
     let pipeline = await session.pipeline
-    let scroller = NodeDescriptor(
+    var scroller = NodeDescriptor(
       id: 1,
       key: "scroller",
       role: "scrollview",
@@ -27,6 +27,7 @@ struct ScrollGestureTrackerTests {
       scrollShowsIndicators: showsIndicators,
       scrollContentSizeOverride: SIMD2(240.0, contentHeight)
     )
+    scroller.scrollIndicatorStyle = ScrollIndicatorStyle().resolving(isDark: true)
     await session.commit(root: scroller, viewport: SIMD2(240, viewportHeight), at: 0.0)
     _ = try? await pipeline.renderFrame(at: 0.0)
     return (session, pipeline)

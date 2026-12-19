@@ -166,6 +166,11 @@ extension LoweringSession {
       node.descriptor.scrollAxisLock = .vertical
       record.scrollEnabled = true
     }
+    if isMultiline {
+      node.descriptor.scrollIndicatorStyle = node.descriptor.scrollIndicatorStyle.resolving(
+        isDark: environment.colorScheme == .dark
+      )
+    }
     configureEditingLeaves(mappings, binding: &field, focused: focused, node: &node)
     record.textFieldBinding = field
     record.editableTextLeaves = mappings

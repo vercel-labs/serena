@@ -27,8 +27,6 @@ internal final class ScrollHostBucket {
   internal var proxyStack: [ScrollProxyRegistry] = []
   internal var scrollRegistrations: [NodeID: ScrollRuntimeCoordinator.Registration] = [:]
   internal var insetOverlays: [NodeID: ScrollInsetOverlay] = [:]
-  internal var styledContainers: Set<NodeID> = []
-  internal var hoveredContainers: Set<NodeID> = []
   internal var stickyStates: [NodeID: StickySectionState] = [:]
   internal var activeScrollAxes: [NodeID: ScrollAxisLock] = [:]
   internal var retainedControllers: [NodeID: ListController] = [:]
@@ -242,8 +240,6 @@ internal enum ScrollRuntimeCoordinator {
   internal static func unregister(in bucket: ScrollHostBucket, id: NodeID) {
     bucket.scrollRegistrations.removeValue(forKey: id)
     bucket.selectedKeys.removeValue(forKey: id)
-    bucket.styledContainers.remove(id)
-    bucket.hoveredContainers.remove(id)
   }
 }
 

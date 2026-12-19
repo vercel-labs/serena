@@ -58,10 +58,10 @@ struct DesktopRenderWaitSpikeTests {
   private static func measure(
     _ state: DesktopWindowAppState, interruptAfter delay: Duration?
   ) async throws -> Sample {
-    try #require(state.renderPipeline.frameDemand == .deadline(0.87))
     let clock = WaitClock()
-    // Simulate the full 750 ms hold from the native gesture end at 0.12 s.
     let holdStart = 0.12
+    let hold = ScrollBarOverlayState.holdDuration
+    try #require(state.renderPipeline.frameDemand == .deadline(holdStart + hold))
     let start = clock.now
     let context = await DesktopScrollTests().makeContext(state, coast: 0.15) {
       holdStart + start.duration(to: clock.now) / .seconds(1)
@@ -84,7 +84,7 @@ struct DesktopRenderWaitSpikeTests {
         }
       }
       try await workers.drainRenderPresentationBurst(initialTrigger: nil, deadlineClock: clock)
-      return try await group.next() ?? start + .milliseconds(750)
+      return try await group.next() ?? start + .seconds(hold)
     }
     let presented = try #require(entry)
     try #require(presented >= origin)

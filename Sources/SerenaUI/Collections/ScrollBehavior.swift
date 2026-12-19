@@ -101,15 +101,21 @@ extension ScrollLayoutHelpers {
     let options = session.environment[DefaultScrollAnchorsKey.self]
     let id = node.descriptor.id
     node.descriptor.scrollDisabled = options.disabled
-    if let style = options.indicators { node.descriptor.scrollIndicatorStyle = style }
+    let margins = session.environment.contentMarginsState
+    let isVirtual = node.descriptor.scrollContentSizeOverride != nil
+    node.descriptor.scrollIndicatorStyle = (options.indicators ?? .init()).resolving(
+      isDark: session.environment.colorScheme == .dark, margins: margins.indicators,
+      virtualContentMargins: isVirtual ? margins.content : .zero
+    )
     node.descriptor.scrollInitialAnchor = options.initialOffset.map { SIMD2($0.x, $0.y) }
     node.descriptor.scrollSizeAnchor = options.sizeChanges.map { SIMD2($0.x, $0.y) }
     node.descriptor.scrollAlignmentAnchor = options.alignment.map { SIMD2($0.x, $0.y) }
-    node.descriptor.observesScrollPhase = options.phaseChange != nil
+    node.descriptor.observesScrollPhase =
+      options.phaseChange != nil || session.environment[ScrollPositionBindingKey.self] != nil
     node.descriptor.observesScrollGeometry =
       !session.scrollHost.observerChainStack.isEmpty
       || node.children.contains(where: { $0.hasLiveGeometry })
-    if node.descriptor.scrollContentSizeOverride != nil {
+    if isVirtual {
       let style = node.descriptor.style
       let p = style.padding
       let b = style.border
@@ -127,11 +133,6 @@ extension ScrollLayoutHelpers {
       }
     } else {
       bucket.scrollRegistrations[id]?.phaseChange = nil
-    }
-    if options.indicators != nil {
-      bucket.styledContainers.insert(id)
-    } else {
-      bucket.styledContainers.remove(id)
     }
   }
 }

@@ -125,3 +125,21 @@ extension RetainedSceneTree {
     return (hitRect, hitClip, nodeTransform, nodeAncestorClips, emitHit, childContext)
   }
 }
+
+extension RenderPipeline {
+  /// A field's independently panned text leaf may not be under the pointer. Snapshot its
+  /// presentation with the pick so a render-only frame cannot change the coordinate space.
+  package func pickPointer(
+    at point: SIMD2<Float>, lastPosition: SIMD2<Float>?, pressed: Bool, includePresentation: Bool
+  ) -> (PickResult, [HitEntry], needsPresent: Bool, hasVisibleIndicators: Bool) {
+    let redraw = setPointerPosition(lastPosition, pressed: pressed)
+    let result = pick(at: point)
+    // Skip a second actor hop for pointer movement over an idle scroll view.
+    let indicators =
+      !scroll.isEmpty
+      && result.hits.contains {
+        scroll.scrollBarOverlayState(for: $0.nodeID) != nil
+      }
+    return (result, includePresentation ? hitEntries : [], redraw, indicators)
+  }
+}

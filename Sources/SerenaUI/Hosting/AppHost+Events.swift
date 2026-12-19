@@ -42,23 +42,7 @@ extension SerenaAppHost {
     case .modifiersChanged(let flags):
       updateHeldModifiers(flags)
     case .pointer(let pointer):
-      if pointer.phase == .down {
-        tables.setFocusRingVisible(false, subtreeCache: subtreeCache)
-        if interceptsPointerDown(pointer) {
-          notifyWakeNeeded()
-          return
-        }
-      }
-      let initialSelection = textSelection.readOnlySelection
-      await routeOutboundDrag(pointer)
-      await pointerArena.handlePointer(
-        pointer, at: resolvedTime, tables: tables, textSelection: textSelection,
-        accentColor: environment.theme.palette.accent, session: session,
-        subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
-      )
-      updateHelp(pointer, at: resolvedTime)
-      await syncIndicatorHover()
-      if textSelection.readOnlySelection != initialSelection { await reportTextSelection() }
+      await dispatchPointer(pointer, at: resolvedTime, inDesktopBatch: inDesktopBatch)
       notifyWakeNeeded()
     case .key(let key):
       if handleSettingsShortcut(key) { return }
@@ -82,8 +66,9 @@ extension SerenaAppHost {
     case .nativeSurfaceFocused, .nativeSurfaceShortcut:
       dispatchNativeSurfaceInput(event)
     case .focusChange(let isWindowFocused):
-      if !isWindowFocused { await handleWindowFocusLost(at: resolvedTime) }
-      await syncIndicatorHover()
+      if !isWindowFocused {
+        await handleWindowFocusLost(at: resolvedTime, inDesktopBatch: inDesktopBatch)
+      }
       notifyWakeNeeded()
     case .magnify(let magnify):
       await handleMagnifyEvent(magnify, at: resolvedTime)
@@ -109,7 +94,8 @@ extension SerenaAppHost {
     if !inDesktopBatch { notifyWakeNeeded() }
   }
 
-  private func handleWindowFocusLost(at time: Double) async {
+  private func handleWindowFocusLost(at time: Double, inDesktopBatch: Bool) async {
+    await cancelIndicatorInteraction(at: time, inDesktopBatch: inDesktopBatch)
     pointerArena.gestureHost.consumesNextTextCommit = false
     updateHeldModifiers([])
     lifecycle.drag.cancel()

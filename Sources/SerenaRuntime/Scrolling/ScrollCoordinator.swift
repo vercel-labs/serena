@@ -19,7 +19,7 @@ internal struct ScrollContainerEntry: BitwiseCopyable, Sendable {
   var jumpGeneration: UInt64 = 0
   var cumulativeAdjustment: Double = 0
   var disabled = false
-  var indicatorHovered = false
+  var indicator = StateMachineRunner<ScrollIndicatorMachine>(initialState: .init())
   var observesGeometry = false
   var phaseObserver: UInt64?
 }
@@ -40,6 +40,7 @@ internal final class ScrollCoordinator {
       nodeID: NodeID, observer: UInt64, from: ScrollPhase, to: ScrollPhase
     )
   >()
+  internal var trackedIndicator: NodeID?
   internal var geometryChanged = false
   internal var awaitingScrollPresentation = false
 
@@ -78,8 +79,14 @@ internal final class ScrollCoordinator {
       let st = entry.interaction.state
       let dragging = entry.physics.isCurrentlyDragging
       if st.springTarget != nil || entry.physics.isAnimating { return .animation }
+      if let timer = entry.indicator.state.pageTimer { demand.wake(by: timer.deadline) }
+      switch entry.indicator.state.appearance {
+      case .waiting(let deadline, _): demand.wake(by: deadline)
+      case .expanding: return .animation
+      case .thin, .expanded: break
+      }
       switch entry.bar.state.mode {
-      case .fadingIn, .fadingOut: return .animation
+      case .presenting, .fadingOut: return .animation
       case .holding(let start):
         demand.wake(by: start + ScrollBarOverlayState.holdDuration)
       case .hidden, .visible: break
@@ -184,11 +191,12 @@ internal final class ScrollCoordinator {
   }
 
   internal func remove(for id: NodeID) {
+    if trackedIndicator == id { trackedIndicator = nil }
     containers.removeValue(forKey: id)
   }
 
   internal func scroll(nodeID: NodeID, delta: SIMD2<Double>, velocity: SIMD2<Double>) {
-    guard var entry = containers[nodeID] else { return }
+    guard var entry = containers[nodeID], !entry.indicator.state.mode.captured else { return }
     _ = applyInteractionEvent(
       .immediateScroll(delta: delta, velocity: velocity),
       entry: &entry, fallbackTimestamp: 0.0
@@ -197,7 +205,7 @@ internal final class ScrollCoordinator {
   }
 
   internal func fling(nodeID: NodeID, velocity: SIMD2<Double>) {
-    guard var entry = containers[nodeID] else { return }
+    guard var entry = containers[nodeID], !entry.indicator.state.mode.captured else { return }
     _ = applyInteractionEvent(.fling(velocity: velocity), entry: &entry, fallbackTimestamp: 0.0)
     store(entry, for: nodeID)
   }
@@ -209,6 +217,7 @@ internal final class ScrollCoordinator {
     fallbackTimestamp: Double
   ) -> Bool {
     guard var entry = containers[nodeID] else { return false }
+    if entry.indicator.state.mode.captured { entry.indicator.send(.reset) }
     let target = SIMD2(Double(offset.x), Double(offset.y))
     let snapshot = ScrollInteractionMachine.PhysicsSnapshot(physics: entry.physics)
     _ = applyInteractionEvent(
@@ -224,7 +233,8 @@ internal final class ScrollCoordinator {
     targetOffset: SIMD2<Float>,
     fallbackTimestamp: Double
   ) -> Bool {
-    guard var entry = containers[nodeID] else { return false }
+    guard var entry = containers[nodeID], !entry.indicator.state.mode.captured
+    else { return false }
     let target = SIMD2(Double(targetOffset.x), Double(targetOffset.y))
     let snapshot = ScrollInteractionMachine.PhysicsSnapshot(physics: entry.physics)
     _ = applyInteractionEvent(
@@ -246,7 +256,8 @@ internal final class ScrollCoordinator {
     timestamp: Double,
     fallbackTimestamp: Double
   ) -> Bool {
-    guard var entry = containers[nodeID], !entry.disabled else { return false }
+    guard var entry = containers[nodeID], !entry.disabled, !entry.indicator.state.mode.captured
+    else { return false }
     let ts = SceneCommit.sanitizeTimestamp(
       timestamp, fallback: max(entry.interaction.state.lastEventTimestamp ?? 0.0, fallbackTimestamp)
     )
@@ -273,12 +284,26 @@ extension ScrollCoordinator {
       guard var entry = containers[nodeID] else { continue }
       let physicsActive = stepContainerPhysics(&entry, dt: dt, now: now)
       if physicsActive { activeCount += 1 }
+      if let timer = entry.indicator.state.pageTimer {
+        let effects = entry.indicator.send(.repeatPage(timer.attempt, now: now))
+        effects.forEachEffect { effect in
+          if case .page(let animated) = effect {
+            pageIndicator(&entry, at: now, animated: animated)
+          }
+        }
+        if entry.indicator.state.pageTimer != nil || entry.interaction.state.springTarget != nil {
+          activeCount += 1
+        }
+      }
+      if let attempt = entry.indicator.state.appearance.attempt {
+        entry.indicator.send(.tick(attempt, now: now))
+        if entry.indicator.state.appearance.attempt != nil { activeCount += 1 }
+      }
       if !entry.bar.state.isHidden {
         let isScrollActive = isContainerActive(entry)
         _ = entry.bar.send(.tick(now: now, isScrollActive: isScrollActive))
-        if entry.bar.state.needsAnimationTick {
-          activeCount += 1
-        }
+        if entry.bar.state.isHidden { entry.indicator.send(.reset) }
+        if entry.bar.state.needsAnimationTick { activeCount += 1 }
       }
       store(entry, for: nodeID)
     }
@@ -364,7 +389,7 @@ extension ScrollCoordinator {
     return true
   }
 
-  private func applyInteractionEvent(
+  internal func applyInteractionEvent(
     _ event: ScrollInteractionMachine.Event,
     entry: inout ScrollContainerEntry,
     fallbackTimestamp: Double
@@ -419,7 +444,7 @@ extension ScrollCoordinator {
 
   internal func isContainerActive(_ entry: ScrollContainerEntry) -> Bool {
     let st = entry.interaction.state
-    return st.springTarget != nil
+    return entry.indicator.state.mode.axis != nil || st.springTarget != nil
       || entry.physics.isCurrentlyDragging
       || entry.physics.isAnimating
       || st.isOSMomentumActive

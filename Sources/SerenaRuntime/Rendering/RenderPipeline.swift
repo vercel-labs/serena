@@ -234,15 +234,6 @@ package final class RenderPipeline {
     sceneTree.pick(at: point, viewport: viewport)
   }
 
-  /// A field's independently panned text leaf may not be under the pointer. Snapshot its
-  /// presentation with the pick so a render-only frame cannot change the coordinate space.
-  package func pickPointer(
-    at point: SIMD2<Float>, lastPosition: SIMD2<Float>?, pressed: Bool, includePresentation: Bool
-  ) -> (PickResult, [HitEntry], needsPresent: Bool) {
-    let redraw = setPointerPosition(lastPosition, pressed: pressed)
-    return (pick(at: point), includePresentation ? hitEntries : [], redraw)
-  }
-
   /// Exports recorded `MotionTrace` frames as motion-lint JSONL.
   package func exportTraceJSONL() -> String {
     motionTrace.toJSONL()

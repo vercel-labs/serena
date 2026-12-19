@@ -13,6 +13,7 @@ internal enum PointerInteractionMachine: StateMachine {
     case idle
     case down(attempt: Attempt, button: PointerButton, position: SIMD2<Float>)
     case swipeCaptured(attempt: Attempt, owner: NodeID)
+    case indicatorCaptured(attempt: Attempt, owner: NodeID)
     case highPriorityGesture(attempt: Attempt, owner: NodeID)
   }
 
@@ -39,6 +40,7 @@ internal enum PointerInteractionMachine: StateMachine {
       swipeCandidates: [NodeID]
     )
     case claimSwipe(nodeID: NodeID)
+    case claimIndicator(nodeID: NodeID)
     case claimHighPriorityGesture(nodeID: NodeID)
     case recordMultiTap(nodeID: NodeID, requiredCount: Int, timestamp: Double)
     case pruneTapTracker(keeping: NodeID?)
@@ -79,6 +81,10 @@ internal enum PointerInteractionMachine: StateMachine {
       state.swipeCandidates = (button == .primary) ? swipeCandidates : []
       state.pointerCaptureNodeID = (button == .primary) ? captureNodeID : nil
 
+    case .claimIndicator(let nodeID):
+      state.activeAttempt = sequence.next()
+      state.phase = .indicatorCaptured(attempt: state.activeAttempt, owner: nodeID)
+      state.tapTrackerByNodeID.removeAll(keepingCapacity: true)
     case .claimSwipe(let nodeID):
       let attempt = sequence.next()
       state.activeAttempt = attempt
@@ -231,6 +237,7 @@ internal final class PointerArena {
   internal var activeSwipeScrollNodeID: NodeID?
   internal var lastPointerPosition: SIMD2<Float>?
   internal var lastPresentedCommit: UInt64 = 0
+  internal var hoveredIndicatorID: NodeID?
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var lastHoverHits: [PickHit] = []
