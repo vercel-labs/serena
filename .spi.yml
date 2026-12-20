@@ -1,5 +1,26 @@
 version: 1
 builder:
   configs:
-    # Keep the catalog first, then supporting targets in dependency order for build-docs.sh.
-    - documentation_targets: [Serena, SerenaKit, SerenaTesting, SerenaInspector, SerenaAppTooling, SerenaPerf]
+    # Serena is the SPI landing page. Keep the other libraries in dependency order for DocC.
+    - documentation_targets:
+        - Serena
+        - SerenaCore
+        - SerenaLayout
+        - SerenaMotion
+        - SerenaRender
+        - SerenaImage
+        - SerenaGPU
+        - SerenaMetalInterop
+        - SerenaUI
+        - SerenaDesktop
+        - SerenaKit
+        - SerenaCharts
+        - SerenaCode
+        - SerenaMarkdown
+        - SerenaMermaid
+        - SerenaI18n
+        - SerenaWebView
+        - SerenaTesting
+        - SerenaInspector
+        - SerenaAppTooling
+        - SerenaPerf

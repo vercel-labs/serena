@@ -126,17 +126,11 @@ struct DocsVerificationTests {
   func spiAndWorkflowConfigsAreValid() throws {
     let root = Self.repoRootDirectory()
     let spiText = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(root, ".spi.yml"))
+    #expect(spiText.utf8.count <= 1_500, ".spi.yml exceeds SPIManifest's 1,500-byte limit")
     #expect(!spiText.contains("\t"))
-    #expect(spiText.contains("version: 1"))
-    #expect(spiText.contains("documentation_targets:"))
-    let targets = try #require(
-      spiText.split(separator: "\n").first { $0.contains("documentation_targets:") })
-    let names = Set(targets.split { !$0.isLetter }.map(String.init))
-    for target in [
-      "Serena", "SerenaKit", "SerenaTesting", "SerenaInspector", "SerenaAppTooling", "SerenaPerf",
-    ] {
-      #expect(names.contains(target), "Missing DocC target: \(target)")
-    }
+    let spiLines = spiText.split(whereSeparator: \.isNewline)
+    #expect(spiLines.starts(with: ["version: 1", "builder:", "  configs:"]))
+    #expect(spiLines.contains("    - documentation_targets:"))
 
     for rel in [".github/workflows/ci.yml", ".github/workflows/docs.yml"] {
       let text = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(root, rel))

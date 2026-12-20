@@ -5,16 +5,26 @@
 #endif
 
 extension Docs {
-  // .spi.yml uses one flow sequence of unquoted Swift target names in dependency order.
+  // .spi.yml has one block list: the catalog, then supporting targets in dependency order.
   func targets() throws -> [String] {
     let spi = try String(contentsOf: root.appending(path: ".spi.yml"), encoding: .utf8)
-    let lists = spi.split(whereSeparator: \.isNewline).compactMap {
-      $0.wholeMatch(of: #/ *- documentation_targets: *\[([^\]]*)\] */#)?.1
+    let lines = spi.split(whereSeparator: \.isNewline).filter {
+      let content = $0.drop(while: { $0 == " " })
+      return !content.isEmpty && !content.hasPrefix("#")
     }
-    let modules = lists.first?.split { $0 == "," || $0 == " " }.map(String.init) ?? []
-    guard lists.count == 1, modules.first == "Serena", modules.count > 1,
-      Set(modules).count == modules.count,
-      modules.allSatisfy({ $0.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil })
+    let header: [Substring] = [
+      "version: 1", "builder:", "  configs:", "    - documentation_targets:",
+    ]
+    guard !spi.contains("\t"), lines.starts(with: header) else {
+      throw Failure("Expected one documentation_targets block in .spi.yml")
+    }
+    let modules = try lines.dropFirst(header.count).map { line in
+      guard let match = line.wholeMatch(of: #/        - ([A-Za-z_][A-Za-z0-9_]*) */#) else {
+        throw Failure("Invalid documentation_targets entry in .spi.yml: \(line)")
+      }
+      return String(match.1)
+    }
+    guard modules.first == "Serena", modules.count > 1, Set(modules).count == modules.count
     else { throw Failure("Expected Serena and supporting documentation_targets in .spi.yml") }
     return modules
   }

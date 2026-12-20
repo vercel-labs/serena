@@ -30,7 +30,7 @@ struct DocsTests {
         .target(name: "Serena", dependencies: ["Guide"]), .target(name: "Guide")
       ])
       """, "Package.swift")
-    try write("- documentation_targets: [Serena, Guide]", ".spi.yml")
+    try writeTargets(["Serena", "Guide"])
     try write("public struct Example {}", "Sources/Serena/Example.swift")
     try write("# ``Serena``\n\nSee ``/Guide/Chapter``.", "Sources/Serena/Serena.docc/Serena.md")
     try write("public struct Chapter {}", "Sources/Guide/Chapter.swift")
@@ -118,10 +118,52 @@ struct DocsTests {
     #expect(throws: Failure.self) { try Site(directory: root, base: "other").check() }
   }
 
-  @Test(arguments: ["Guide, Serena", "Serena", "Serena, ../Guide", "Serena, Guide, Guide"])
-  func targetNames(_ targets: String) throws {
+  func writeTargets(_ names: [String]) throws {
+    let header = """
+      version: 1
+      builder:
+        configs:
+          # Catalog first, then supporting targets.
+          - documentation_targets:
+      """
+    try write(header + names.map { "\n        - \($0)" }.joined(), ".spi.yml")
+  }
+
+  @Test func publicLibraryTargets() throws {
+    struct Manifest: Decodable {
+      struct Product: Decodable {
+        struct Kind: Decodable { let library: [String]? }
+        let type: Kind
+        let targets: [String]
+      }
+      let products: [Product]
+    }
     defer { try? files.removeItem(at: root) }
-    try write("- documentation_targets: [\(targets)]", ".spi.yml")
+    let repo = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../..").standardizedFileURL
+    let data = try run(
+      ["swift", "package", "--scratch-path", root.path, "dump-package"], in: repo, quiet: true)
+    let products = try JSONDecoder().decode(Manifest.self, from: data).products
+    let libraries = products.filter { $0.type.library != nil }.flatMap(\.targets)
+    let targets = try Docs(root: repo, arguments: []).targets()
+    #expect(Set(targets) == Set(libraries))
+  }
+
+  @Test func targetOrder() throws {
+    defer { try? files.removeItem(at: root) }
+    let targets = ["Serena", "SerenaI18n", "Guide"]
+    try writeTargets(targets)
+    #expect(try Docs(root: root, arguments: []).targets() == targets)
+  }
+
+  @Test(arguments: [
+    ["Guide", "Serena"], ["Serena"], ["Serena", "../Guide"], ["Serena", "Guide", "Guide"],
+    ["Serena", "Guide", "1Invalid"], ["Serena", "Guide\n        MissingDash"],
+    ["Serena", "Guide\n    - documentation_targets:\n        - Extra"],
+  ])
+  func targetNames(_ targets: [String]) throws {
+    defer { try? files.removeItem(at: root) }
+    try writeTargets(targets)
     #expect(throws: Failure.self) { try Docs(root: root, arguments: []).targets() }
   }
 
