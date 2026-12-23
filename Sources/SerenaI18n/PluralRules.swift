@@ -175,9 +175,12 @@ public enum PluralRules {
 
   private static func selectCardinal(_ op: PluralOperands, locale: LocaleID) -> PluralCategory {
     switch locale.language {
-    case "en", "de", "nl", "sv", "da", "no", "nb", "nn", "fi", "et", "el", "hu", "bg", "tr", "eu",
-      "gl", "af", "sw", "sq", "ur", "ta", "te", "ml", "ne":
+    case "en", "de", "nl", "sv", "fi", "et", "gl", "sw", "ur":
       return (op.i == 1 && op.v == 0) ? .one : .other
+    case "no", "nb", "nn", "el", "hu", "bg", "tr", "eu", "af", "sq", "ta", "te", "ml", "ne", "mr":
+      return op.integralN == 1 ? .one : .other
+    case "da":
+      return (op.integralN == 1 || (op.t != 0 && op.i <= 1)) ? .one : .other
     case "it", "ca":
       return cardinalRomanceStrictOne(op)
     case "es":
@@ -192,7 +195,7 @@ public enum PluralRules {
       }
       if op.i == 0 || op.i == 1 { return .one }
       return isMillionMany(op) ? .many : .other
-    case "hi", "bn", "fa", "gu", "kn", "mr", "zu":
+    case "hi", "bn", "fa", "gu", "kn", "zu":
       return (op.i == 0 || op.n == 1.0) ? .one : .other
     case "is":
       let i10 = op.i % 10
@@ -203,8 +206,12 @@ public enum PluralRules {
         return .one
       }
       return .other
-    case "ru", "uk", "be":
-      return cardinalEastSlavic(op)
+    case "ru", "uk":
+      guard op.v == 0 else { return .other }
+      return cardinalEastSlavic(op.i)
+    case "be":
+      guard let n = op.integralN else { return .other }
+      return cardinalEastSlavic(n)
     case "sr", "hr", "bs":
       return cardinalSouthSlavic(op)
     case "pl":
@@ -235,11 +242,7 @@ public enum PluralRules {
       if (op.v == 0 && (3...4).contains(op.i % 100)) || op.v != 0 { return .few }
       return .other
     case "mt":
-      if op.n == 1.0 { return .one }
-      if op.n == 2.0 { return .two }
-      if op.n == 0.0 || (op.v == 0 && (3...10).contains(op.i % 100)) { return .few }
-      if op.v == 0 && (11...19).contains(op.i % 100) { return .many }
-      return .other
+      return cardinalMaltese(op)
     case "ja", "zh", "ko", "th", "vi", "id", "ms", "my", "km", "lo", "jv", "su", "bo", "dz":
       return .other
     default:
@@ -256,10 +259,9 @@ public enum PluralRules {
     return isMillionMany(op) ? .many : .other
   }
 
-  private static func cardinalEastSlavic(_ op: PluralOperands) -> PluralCategory {
-    guard op.v == 0 else { return .other }
-    let mod10 = op.i % 10
-    let mod100 = op.i % 100
+  private static func cardinalEastSlavic(_ n: UInt64) -> PluralCategory {
+    let mod10 = n % 10
+    let mod100 = n % 100
     if mod10 == 1 && mod100 != 11 { return .one }
     if (2...4).contains(mod10) && !(12...14).contains(mod100) { return .few }
     if mod10 == 0 || (5...9).contains(mod10) || (11...14).contains(mod100) { return .many }
@@ -324,37 +326,39 @@ public enum PluralRules {
   }
 
   private static func cardinalIrish(_ op: PluralOperands) -> PluralCategory {
-    if op.n == 1.0 { return .one }
-    if op.n == 2.0 { return .two }
-    if op.v == 0 && (3...6).contains(op.i) { return .few }
-    if op.v == 0 && (7...10).contains(op.i) { return .many }
+    guard let n = op.integralN else { return .other }
+    if n == 1 { return .one }
+    if n == 2 { return .two }
+    if (3...6).contains(n) { return .few }
+    if (7...10).contains(n) { return .many }
     return .other
   }
 
   private static func cardinalLithuanian(_ op: PluralOperands) -> PluralCategory {
-    let mod10 = op.i % 10
-    let mod100 = op.i % 100
-    if op.v == 0 && mod10 == 1 && !(11...19).contains(mod100) { return .one }
-    if op.v == 0 && (2...9).contains(mod10) && !(11...19).contains(mod100) { return .few }
-    if op.f != 0 { return .many }
+    guard let n = op.integralN else { return .many }
+    if (11...19).contains(n % 100) { return .other }
+    let mod10 = n % 10
+    if mod10 == 1 { return .one }
+    if (2...9).contains(mod10) { return .few }
     return .other
   }
 
   private static func cardinalLatvian(_ op: PluralOperands) -> PluralCategory {
-    let i10 = op.i % 10
-    let i100 = op.i % 100
-    let f10 = op.f % 10
-    let f100 = op.f % 100
-    if (op.v == 0 && (i10 == 0 || (11...19).contains(i100)))
-      || (op.v == 2 && (11...19).contains(f100))
-    {
-      return .zero
+    if let n = op.integralN {
+      if n % 10 == 0 || (11...19).contains(n % 100) { return .zero }
+      return n % 10 == 1 ? .one : .other
     }
-    if (op.v == 0 && i10 == 1 && i100 != 11) || (op.v == 2 && f10 == 1 && f100 != 11)
-      || (op.v != 2 && op.v > 0 && f10 == 1)
-    {
-      return .one
-    }
+    if op.v == 2 && (11...19).contains(op.f % 100) { return .zero }
+    return op.f % 10 == 1 ? .one : .other
+  }
+
+  private static func cardinalMaltese(_ op: PluralOperands) -> PluralCategory {
+    guard let n = op.integralN else { return .other }
+    if n == 1 { return .one }
+    if n == 2 { return .two }
+    let mod100 = n % 100
+    if n == 0 || (3...10).contains(mod100) { return .few }
+    if (11...19).contains(mod100) { return .many }
     return .other
   }
 
@@ -370,8 +374,11 @@ public enum PluralRules {
       if mod10 == 2 && mod100 != 12 { return .two }
       if mod10 == 3 && mod100 != 13 { return .few }
       return .other
-    case "fr", "ga", "ro", "vi", "fil", "sq":
+    case "fr", "ga", "ro", "vi", "fil":
       return nInt == 1 ? .one : .other
+    case "sq":
+      if nInt == 1 { return .one }
+      return (mod10 == 4 && mod100 != 14) ? .many : .other
     case "sv":
       return (mod10 == 1 || mod10 == 2) && mod100 != 11 && mod100 != 12 ? .one : .other
     case "it":

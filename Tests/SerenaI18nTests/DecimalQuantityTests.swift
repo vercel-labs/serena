@@ -76,6 +76,61 @@ struct DecimalQuantityTests {
     #expect(PluralRules.select(operands: precise, locale: .ar) == .other)
   }
 
+  @Test("Albanian ordinals ending in 4 select many except those ending in 14")
+  func albanianOrdinals() {
+    let sq = LocaleID(language: "sq")
+    #expect(PluralRules.select(1, locale: sq, type: .ordinal) == .one)
+    for count in [4, 24, 34, 104] {
+      #expect(PluralRules.select(count, locale: sq, type: .ordinal) == .many, "\(count)")
+    }
+    for count in [14, 114] {
+      #expect(PluralRules.select(count, locale: sq, type: .ordinal) == .other, "\(count)")
+    }
+    #expect(PluralRules.select(4.5, locale: sq, type: .ordinal) == .other)
+  }
+
+  @Test("Cardinal n = 1 accepts visible zeros and rejects even tiny fractions")
+  func numericOne() throws {
+    let precise = try #require(PluralOperands(parsing: "1.000000000000000001"))
+    for language in [
+      "no", "nb", "nn", "el", "hu", "bg", "tr", "eu", "af", "sq", "ta", "te", "ml", "ne", "mr",
+    ] {
+      let locale = LocaleID(language: language)
+      #expect(PluralRules.select(0, locale: locale) == .other, "\(language)")
+      #expect(PluralRules.select(1, locale: locale) == .one, "\(language)")
+      #expect(PluralRules.select(1.0, fractionDigits: 1, locale: locale) == .one, "\(language)")
+      #expect(PluralRules.select(operands: precise, locale: locale) == .other, "\(language)")
+    }
+  }
+
+  @Test("Danish selects one for 1 and fractions with integer part 0 or 1")
+  func danishFractions() {
+    let da = LocaleID(language: "da")
+    #expect(PluralRules.select(0.0, fractionDigits: 1, locale: da) == .other)
+    #expect(PluralRules.select(0.5, locale: da) == .one)
+    #expect(PluralRules.select(1.0, fractionDigits: 1, locale: da) == .one)
+    #expect(PluralRules.select(2.5, locale: da) == .other)
+    #expect(context.withLocale(da).plural("items", value: 1.5, fractionDigits: 2) == "1,50 one")
+  }
+
+  @Test("CLDR cardinal ranges and remainders distinguish numeric and visible fractions")
+  func cardinalRanges() {
+    let cases: [(String, Double, PluralCategory)] = [
+      ("en", 1, .other), ("ru", 21, .other), ("uk", 21, .other),
+      ("be", 21, .one), ("be", 22, .few), ("be", 14, .many), ("be", 21.5, .other),
+      ("lt", 1, .one), ("lt", 2, .few), ("lt", 12, .other), ("lt", 2.5, .many),
+      ("lv", 10, .zero), ("lv", 21, .one), ("lv", 10.5, .other), ("lv", 1.11, .zero),
+      ("lv", 2.01, .one), ("ga", 3, .few), ("ga", 7, .many), ("ga", 3.5, .other),
+      ("mt", 3, .few), ("mt", 111, .many), ("mt", 3.5, .other),
+    ]
+    for (language, value, expected) in cases {
+      let locale = LocaleID(language: language)
+      let actual = PluralRules.select(value, fractionDigits: 2, locale: locale)
+      #expect(actual == expected, "\(language) \(value)")
+    }
+    #expect(PluralRules.select(1.111, locale: LocaleID(language: "lv")) == .one)
+  }
+
   @Test("Parsing rejects integer or fraction overflow instead of dropping digits")
   func parsingBounds() throws {
     let limit = try #require(PluralOperands(parsing: "-\(UInt64.max).\(Int64.max)"))
